@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import heroStudyBanner from '../assets/images/hero_study_banner_1798347886465.jpg';
 import {
   ArrowRight,
   BookOpen,
@@ -38,7 +39,7 @@ interface DashboardViewProps {
   onOpenImport: () => void;
 }
 
-const HERO_IMAGE = '/src/assets/images/hero_study_banner_1798347886465.jpg';
+const HERO_IMAGE = heroStudyBanner;
 
 function getGreeting(): string {
   const hour = new Date().getHours();

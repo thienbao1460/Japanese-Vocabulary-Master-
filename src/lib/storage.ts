@@ -21,6 +21,7 @@ import {
   VocabItem,
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import defaultAvatarImg from '../assets/images/avatar_learner_default_1798347885436.jpg';
 
 const STORAGE_KEYS = {
   profile: 'jvm_profile_v1',
@@ -32,7 +33,13 @@ const STORAGE_KEYS = {
   awardedKeys: 'jvm_awarded_keys_v1',
 };
 
-export const DEFAULT_AVATAR_URL = '/src/assets/images/avatar_learner_default_1798347885436.jpg';
+export const DEFAULT_AVATAR_URL = defaultAvatarImg;
+
+function normalizeAvatarUrl(url: unknown): string {
+  if (!url || typeof url !== 'string') return DEFAULT_AVATAR_URL;
+  if (url.includes('/src/assets/images/avatar_learner_default_')) return DEFAULT_AVATAR_URL;
+  return url;
+}
 
 export function createDefaultProfile(): UserProfile {
   return {
@@ -79,8 +86,10 @@ export interface PersistedWorkspace {
 
 export function loadLocalWorkspace(): PersistedWorkspace {
   const savedProfile = readJson<Partial<UserProfile>>(STORAGE_KEYS.profile, {});
+  const mergedProfile = { ...createDefaultProfile(), ...savedProfile };
+  mergedProfile.avatarUrl = normalizeAvatarUrl(mergedProfile.avatarUrl);
   return {
-    profile: { ...createDefaultProfile(), ...savedProfile },
+    profile: mergedProfile,
     decks: readJson<VocabDeck[]>(STORAGE_KEYS.decks, []),
     vocab: readJson<VocabItem[]>(STORAGE_KEYS.vocab, []),
     grammar: readJson<GrammarSection[]>(STORAGE_KEYS.grammar, []),
@@ -162,7 +171,7 @@ export async function loadCloudWorkspace(uid: string): Promise<Partial<Persisted
     const profile: UserProfile | undefined = pData
       ? {
           displayName: String(pData.displayName ?? 'Học viên tiếng Nhật'),
-          avatarUrl: String(pData.avatarUrl ?? DEFAULT_AVATAR_URL),
+          avatarUrl: normalizeAvatarUrl(pData.avatarUrl),
           xp: Number(pData.xp ?? 0),
           streakDays: Number(pData.streakDays ?? 0),
           longestStreak: Number(pData.longestStreak ?? 0),
@@ -319,7 +328,7 @@ export async function syncProfileToCloud(uid: string, profile: UserProfile): Pro
     const payload = {
       ownerId: uid,
       displayName: truncate(profile.displayName, 80) || 'Học viên',
-      avatarUrl: truncate(profile.avatarUrl, 300),
+      avatarUrl: profile.avatarUrl.startsWith('data:') ? '' : truncate(profile.avatarUrl, 300),
       xp: Math.max(0, Math.floor(profile.xp)),
       streakDays: Math.max(0, Math.floor(profile.streakDays)),
       longestStreak: Math.max(0, Math.floor(profile.longestStreak)),
