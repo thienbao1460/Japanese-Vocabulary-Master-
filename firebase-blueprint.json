@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private learner profile, XP, streak, daily goals, and UI theme preference.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastStudyDate": { "type": "string", "maxLength": 12 },
+        "dailyWordGoal": { "type": "integer" },
+        "dailyXpGoal": { "type": "integer" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "xp", "streakDays", "longestStreak", "dailyWordGoal", "dailyXpGoal", "theme", "createdAt", "updatedAt"]
+    },
+    "VocabDeck": {
+      "title": "VocabDeck",
+      "description": "Metadata for an imported Excel vocabulary and grammar set.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "sourceFileName": { "type": "string", "maxLength": 160 },
+        "vocabCount": { "type": "integer" },
+        "grammarCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "vocabCount", "grammarCount", "createdAt", "updatedAt"]
+    },
+    "VocabItem": {
+      "title": "VocabItem",
+      "description": "Individual Japanese-Vietnamese vocabulary entry with learning progress.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kanji": { "type": "string", "maxLength": 120 },
+        "hiragana": { "type": "string", "maxLength": 160 },
+        "romaji": { "type": "string", "maxLength": 160 },
+        "meaning": { "type": "string", "maxLength": 400 },
+        "note": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 100 },
+        "rawIndex": { "type": "integer" },
+        "isMastered": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "reviewCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "meaning", "isMastered", "isFavorite", "reviewCount", "correctCount", "wrongCount", "createdAt", "updatedAt"]
+    },
+    "GrammarSection": {
+      "title": "GrammarSection",
+      "description": "Structured grammar rules, kana tables, or examples imported from Excel.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sheetName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "sheetName", "title", "category", "rawIndex", "createdAt"]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Immutable completed quiz record with score and wrong answers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["basic", "intermediate", "advanced"] },
+        "totalQuestions": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "score": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "timeLimitMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "title", "difficulty", "totalQuestions", "correctCount", "wrongCount", "score", "durationSeconds", "timeLimitMinutes", "createdAt"]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Idempotent XP and learning history event keyed by dedupeKey.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["vocab_master", "vocab_review", "practice", "quiz", "import", "daily_goal"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "xpEarned": { "type": "integer" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dedupeKey", "type", "title", "xpEarned", "dateKey", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private learner profile document owned strictly by userId."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "VocabDeck" },
+      "description": "Vocabulary decks owned by userId."
+    },
+    "/users/{userId}/vocab/{vocabId}": {
+      "schema": { "$ref": "VocabItem" },
+      "description": "Vocabulary entries owned by userId."
+    },
+    "/users/{userId}/grammar/{grammarId}": {
+      "schema": { "$ref": "GrammarSection" },
+      "description": "Grammar tables and notes imported from Excel owned by userId."
+    },
+    "/users/{userId}/quizzes/{quizId}": {
+      "schema": { "$ref": "QuizResult" },
+      "description": "Saved quiz history owned by userId."
+    },
+    "/users/{userId}/activity/{activityId}": {
+      "schema": { "$ref": "ActivityEvent" },
+      "description": "Idempotent XP ledger events owned by userId."
+    }
+  }
+}
