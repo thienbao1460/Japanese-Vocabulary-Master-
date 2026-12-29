@@ -158,6 +158,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLeaderboard(data) {
+      return data.ownerId is string && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300))
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.level is int && data.level >= 1 && data.level <= 1000
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000
+        && data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 50000
+        && data.isHidden is bool
+        && data.isAdminManaged is bool
+        && (!('note' in data) || (data.note is string && data.note.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Public Read / Admin-Write Shared Excel Catalog (Zero PII)
     // =========================================================================
@@ -210,6 +225,46 @@ service cloud.firestore {
         && incoming().keys().hasOnly(['createdBy', 'deckId', 'sheetName', 'title', 'category', 'headers', 'rowsSerialized', 'notes', 'rawIndex', 'createdAt'])
         && incoming().createdAt == request.time;
       allow delete: if isAdmin() && isValidId(grammarId);
+    }
+
+    // =========================================================================
+    // Public Online Leaderboard (Zero PII · Stats/Profile strictly owner-only · Admin moderation only)
+    // =========================================================================
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if true;
+      allow create: if isValidId(entryId)
+        && isValidLeaderboard(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'avatarUrl', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'note', 'createdAt', 'updatedAt'])
+        && isVerified()
+        && isOwner(entryId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().isHidden == false
+        && incoming().isAdminManaged == false
+        && (!('note' in incoming()) || incoming().note == '');
+      allow update: if isValidId(entryId)
+        && isValidLeaderboard(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isHidden', 'note', 'updatedAt'])
+          )
+          || (
+            isVerified()
+            && isOwner(entryId)
+            && existing().ownerId == request.auth.uid
+            && incoming().isHidden == existing().isHidden
+            && incoming().isAdminManaged == existing().isAdminManaged
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'xp', 'level', 'streakDays', 'masteredCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(entryId);
     }
 
     // =========================================================================

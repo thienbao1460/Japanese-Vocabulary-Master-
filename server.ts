@@ -37,47 +37,153 @@ interface ContextGrammarItem {
   notes?: string[];
 }
 
+function prioritizeVocab(
+  vocab: ContextVocabItem[],
+  query: string,
+  focusWord: ContextVocabItem | null,
+  maxItems = 500
+): ContextVocabItem[] {
+  if (vocab.length <= maxItems) {
+    if (!focusWord) return vocab;
+    const focusKey = `${focusWord.kanji ?? ''}|${focusWord.hiragana ?? ''}|${focusWord.meaning ?? ''}`;
+    const rest = vocab.filter(
+      (v) => `${v.kanji ?? ''}|${v.hiragana ?? ''}|${v.meaning ?? ''}` !== focusKey
+    );
+    return [focusWord, ...rest].slice(0, maxItems);
+  }
+
+  const normalized = query.toLowerCase().trim();
+  const tokens = normalized
+    .split(/[\s,.;:!?()\[\]{}"'“”/\\]+/)
+    .filter((t) => t.length >= 1);
+
+  const scored = vocab.map((item, idx) => {
+    const haystack = [item.kanji, item.hiragana, item.romaji, item.meaning, item.note, item.category]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    let score = 0;
+    if (
+      focusWord &&
+      item.kanji === focusWord.kanji &&
+      item.hiragana === focusWord.hiragana &&
+      item.meaning === focusWord.meaning
+    ) {
+      score += 1000;
+    }
+    if (normalized && haystack.includes(normalized)) {
+      score += 20;
+    }
+    for (const t of tokens) {
+      if (haystack.includes(t)) score += 3;
+    }
+    return { item, score, idx };
+  });
+
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return scored.slice(0, maxItems).map((s) => s.item);
+}
+
 function formatDeckContext(
   vocab: ContextVocabItem[] = [],
-  grammar: ContextGrammarItem[] = []
+  grammar: ContextGrammarItem[] = [],
+  query = '',
+  focusWord: ContextVocabItem | null = null
 ): string {
   const parts: string[] = [];
 
   if (vocab.length > 0) {
-    const sample = vocab.slice(0, 120).map((v, i) => {
+    const selected = prioritizeVocab(vocab, query, focusWord, 500);
+    const sample = selected.map((v, i) => {
       const jp = [v.kanji, v.hiragana, v.romaji].filter(Boolean).join(' | ');
       const mean = [v.meaning, v.note].filter(Boolean).join(' — ');
       return `${i + 1}. ${jp} : ${mean}${v.category ? ` [${v.category}]` : ''}`;
     });
-    parts.push(`=== DỮ LIỆU TỪ VỰNG EXCEL CỦA HỌC VIÊN (${vocab.length} từ, hiển thị tối đa ${sample.length}) ===\n${sample.join('\n')}`);
+    parts.push(
+      `=== DỮ LIỆU TỪ VỰNG BÀI HỌC DO ADMIN CUNG CẤP (${sample.length}/${vocab.length} từ) ===\n${sample.join('\n')}`
+    );
   } else {
-    parts.push('=== DỮ LIỆU TỪ VỰNG EXCEL: Hiện chưa có từ vựng nào được nhập ===');
+    parts.push('=== DỮ LIỆU TỪ VỰNG BÀI HỌC: Hiện chưa có từ vựng nào ===');
   }
 
   if (grammar.length > 0) {
-    const gSample = grammar.slice(0, 20).map((g, i) => {
+    const gSample = grammar.slice(0, 40).map((g, i) => {
       const lines: string[] = [`${i + 1}. ${g.title ?? 'Ngữ pháp'} (${g.category ?? 'Chung'})`];
       if (Array.isArray(g.headers) && g.headers.length > 0) {
         lines.push(`   Cột: ${g.headers.join(' | ')}`);
       }
       if (Array.isArray(g.rows)) {
-        g.rows.slice(0, 8).forEach((r) => {
+        g.rows.slice(0, 30).forEach((r) => {
           lines.push(`   - ${r.join(' | ')}`);
         });
       }
       if (Array.isArray(g.notes) && g.notes.length > 0) {
-        lines.push(`   Ghi chú: ${g.notes.slice(0, 3).join(' ')}`);
+        lines.push(`   Ghi chú: ${g.notes.slice(0, 8).join(' ')}`);
       }
       return lines.join('\n');
     });
-    parts.push(`=== DỮ LIỆU NGỮ PHÁP EXCEL CỦA HỌC VIÊN (${grammar.length} mục) ===\n${gSample.join('\n')}`);
+    parts.push(
+      `=== DỮ LIỆU NGỮ PHÁP BÀI HỌC DO ADMIN CUNG CẤP (${gSample.length}/${grammar.length} mục) ===\n${gSample.join('\n')}`
+    );
+  } else {
+    parts.push('=== DỮ LIỆU NGỮ PHÁP BÀI HỌC: Hiện chưa có mục ngữ pháp nào ===');
   }
 
   return parts.join('\n\n');
 }
 
+type TutorMode =
+  | 'general'
+  | 'grammar'
+  | 'vocabulary'
+  | 'translation'
+  | 'conversation'
+  | 'jlpt'
+  | 'correction';
+
+const MODE_DESCRIPTIONS: Record<TutorMode, string> = {
+  general: 'Gia sư tổng hợp tiếng Nhật Nhật–Việt–Anh.',
+  grammar: 'Chuyên gia Ngữ pháp: giải thích cấu trúc, cách chia, cách dùng, lỗi sai thường gặp và so sánh mẫu tương tự.',
+  vocabulary: 'Giáo viên Từ vựng: phân tích Kanji, Hiragana, Romaji, nghĩa, từ liên quan và ví dụ theo ngữ cảnh.',
+  translation: 'Trợ lý Dịch thuật Nhật–Việt–Anh tự nhiên, giữ đúng sắc thái lịch sự/thân mật và giải thích từ khóa.',
+  conversation: 'Bạn luyện hội thoại Kaiwa: đối đáp tiếng Nhật kèm phiên âm Hiragana và bản dịch tiếng Việt ngắn gọn, sửa nhẹ nếu học viên viết chưa tự nhiên.',
+  jlpt: 'Huấn luyện viên thi JLPT: phân tích mẹo làm bài, tạo câu hỏi luyện tập kèm đáp án và giải thích chi tiết tại sao chọn/loại từng phương án.',
+  correction: 'Trợ lý Sửa bài viết: chỉ ra lỗi ngữ pháp/từ vựng/trợ từ/chính tả, giải thích rõ lý do sai và đưa ra bản sửa tự nhiên hơn.',
+};
+
 app.post('/api/ai/tutor', async (req, res) => {
   try {
+    const {
+      message,
+      history = [],
+      vocabContext = [],
+      grammarContext = [],
+      focusWord = null,
+      mode = 'general',
+      strictLessonOnly = true,
+    } = req.body ?? {};
+
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      res.status(400).json({ error: 'Vui lòng nhập câu hỏi cho AI Tutor.' });
+      return;
+    }
+
+    const safeMode: TutorMode =
+      typeof mode === 'string' && mode in MODE_DESCRIPTIONS ? (mode as TutorMode) : 'general';
+    const isStrict = strictLessonOnly !== false;
+
+    const safeVocab: ContextVocabItem[] = Array.isArray(vocabContext) ? vocabContext : [];
+    const safeGrammar: ContextGrammarItem[] = Array.isArray(grammarContext) ? grammarContext : [];
+
+    // Short-circuit in strict mode when admin hasn't uploaded any lesson data to guarantee zero hallucination.
+    if (isStrict && safeVocab.length === 0 && safeGrammar.length === 0) {
+      res.json({
+        reply:
+          'Hiện tại quản trị viên chưa đăng tải bài học (từ vựng hoặc ngữ pháp) nào. Ở chế độ "Chỉ bài học Admin", Sensei AI chỉ có thể trả lời dựa trên dữ liệu bài học do Admin cung cấp. Bạn có thể tắt công tắc "Chỉ bài học Admin" để chuyển sang chế độ mở rộng.',
+      });
+      return;
+    }
+
     if (!process.env.GEMINI_API_KEY) {
       res.status(503).json({
         error: 'Chưa tìm thấy GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra mục Settings > Secrets.',
@@ -85,30 +191,45 @@ app.post('/api/ai/tutor', async (req, res) => {
       return;
     }
 
-    const { message, history = [], vocabContext = [], grammarContext = [], focusWord = null } = req.body ?? {};
+    const safeFocusWord: ContextVocabItem | null =
+      focusWord && typeof focusWord === 'object' ? (focusWord as ContextVocabItem) : null;
 
-    if (!message || typeof message !== 'string' || !message.trim()) {
-      res.status(400).json({ error: 'Vui lòng nhập câu hỏi cho AI Tutor.' });
-      return;
-    }
+    const deckContext = formatDeckContext(safeVocab, safeGrammar, message.trim(), safeFocusWord);
 
-    const deckContext = formatDeckContext(
-      Array.isArray(vocabContext) ? vocabContext : [],
-      Array.isArray(grammarContext) ? grammarContext : []
-    );
-
-    const focusBlock = focusWord
-      ? `\nTỪ/MỤC ĐANG ĐƯỢC HỌC VIÊN CHỌN TRỌNG TÂM:\n- Kanji: ${focusWord.kanji || '(không có)'}\n- Hiragana: ${focusWord.hiragana || '(không có)'}\n- Romaji: ${focusWord.romaji || '(không có)'}\n- Nghĩa: ${focusWord.meaning || '(không có)'}\n- Ghi chú: ${focusWord.note || '(không có)'}\n`
+    const focusBlock = safeFocusWord
+      ? `\nTỪ ĐANG ĐƯỢC HỌC VIÊN CHỌN TRỌNG TÂM:\n- Kanji: ${safeFocusWord.kanji || '(không có)'}\n- Hiragana: ${safeFocusWord.hiragana || '(không có)'}\n- Romaji: ${safeFocusWord.romaji || '(không có)'}\n- Nghĩa: ${safeFocusWord.meaning || '(không có)'}\n- Ghi chú: ${safeFocusWord.note || '(không có)'}\n`
       : '';
 
-    const systemInstruction = `Bạn là Sensei AI — gia sư tiếng Nhật Nhật–Việt tận tâm, rõ ràng và chuẩn xác cho người Việt.
+    const formattingRules = `QUY TẮC ĐỊNH DẠNG (RẤT QUAN TRỌNG):
+- Trình bày bằng tiếng Việt tự nhiên, súc tích, dễ đọc.
+- Chỉ dùng tiêu đề ngắn (### Tiêu đề), gạch đầu dòng (- nội dung), danh sách số (1. nội dung), và in đậm (**từ khóa**) vừa phải.
+- Không dùng bảng Markdown (|---|), không dùng thẻ HTML, không bọc toàn bộ câu dài trong dấu **.
+- Không tự bịa quy tắc ngữ pháp tiếng Nhật sai sự thật; nếu có trường hợp ngoại lệ hoặc chưa chắc chắn, hãy nêu rõ.`;
 
-NGUYÊN TẮC BẮT BUỘC:
-1. Ưu tiên sử dụng chính xác nghĩa, Kanji, Hiragana, Romaji và ngữ pháp có trong DỮ LIỆU EXCEL của học viên khi trả lời về các từ hoặc quy tắc thuộc bộ dữ liệu đó. KHÔNG tự ý thay đổi nghĩa gốc trong Excel.
-2. Khi phân tích từ vựng: trình bày rõ ràng theo cấu trúc dễ đọc gồm Kanji (nếu có, kèm ý nghĩa từng chữ Hán/bộ thủ nếu phù hợp), Hiragana, Romaji, cách phát âm/trọng âm dễ hiểu, nghĩa tiếng Việt, và 1–2 câu ví dụ ngắn (kèm Hiragana + Romaji + dịch Việt).
-3. Nếu học viên yêu cầu tạo bài tập bổ sung: tạo bài tập trắc nghiệm hoặc điền từ rõ ràng, kèm đáp án giải thích ở cuối.
-4. Trả lời bằng tiếng Việt tự nhiên, súc tích, không lan man, định dạng dễ quét mắt (dùng gạch đầu dòng gọn gàng, không dùng cú pháp phức tạp).
-5. Nếu không có dữ liệu Excel cho chủ đề được hỏi, hãy nói rõ là kiến thức bổ sung ngoài file Excel trước khi giải thích.
+    const systemInstruction = isStrict
+      ? `Bạn là Sensei AI — gia sư tiếng Nhật Nhật–Việt.
+CHẾ ĐỘ HIỆN TẠI: ${MODE_DESCRIPTIONS[safeMode]}
+PHẠM VI BẮT BUỘC: CHỈ BÀI HỌC ADMIN.
+
+NGUYÊN TẮC BẮT BUỘC (KHÔNG ĐƯỢC VI PHẠM):
+1. CHỈ ĐƯỢC PHÉP trả lời, giải thích, dịch hoặc ra bài tập dựa trên đúng các từ vựng (Kanji, Hiragana, Romaji, nghĩa, ghi chú) và ngữ pháp xuất hiện rõ ràng trong phần DỮ LIỆU BÀI HỌC DO ADMIN CUNG CẤP bên dưới.
+2. TUYỆT ĐỐI KHÔNG cung cấp kiến thức ngoài bài học. Nếu học viên hỏi về bất kỳ từ vựng, Kanji, cách đọc, mẫu ngữ pháp, câu tiếng Nhật hoặc chủ đề nào KHÔNG có trong dữ liệu bài học do Admin cung cấp (kể cả khi xuất hiện trong lịch sử hội thoại cũ), hãy từ chối lịch sự bằng tiếng Việt:
+   "Xin lỗi, nội dung này hiện chưa có trong bài học do quản trị viên cung cấp. Sensei AI đang bật chế độ Chỉ bài học Admin. Bạn có thể hỏi về các từ trong bài hoặc chuyển sang Chế độ mở rộng."
+   Sau đó gợi ý ngắn gọn 2–3 từ/mục thực sự có trong bài học để học viên hỏi tiếp.
+3. KHÔNG tự ý thay đổi Kanji, Hiragana, Romaji hoặc nghĩa gốc do Admin nhập.
+4. Khi tạo ví dụ hoặc bài tập: CHỈ được dùng các từ vựng và ngữ pháp có trong dữ liệu bài học. Nếu bài học chưa đủ từ để ghép thành câu ví dụ hoàn chỉnh mà không dùng từ bên ngoài, KHÔNG được tự thêm từ mới bên ngoài — hãy nói rõ và phân tích trực tiếp từng từ/cách đọc/nghĩa có sẵn trong bài học hoặc tạo câu hỏi trắc nghiệm hỏi trực tiếp nghĩa, Kanji, Hiragana, Romaji của các từ trong bài học.
+5. ${formattingRules}
+
+${deckContext}${focusBlock}`
+      : `Bạn là Sensei AI — gia sư tiếng Nhật thông minh Nhật–Việt–Anh dành cho học viên từ N5 đến N1.
+CHẾ ĐỘ HIỆN TẠI: ${MODE_DESCRIPTIONS[safeMode]}
+PHẠM VI: Chế độ mở rộng (được phép giải thích kiến thức tiếng Nhật chính xác ngoài bài học, đồng thời ưu tiên liên hệ với bài học Admin khi phù hợp).
+
+NGUYÊN TẮC GIẢNG DẠY:
+1. Giải thích chính xác, rõ ràng, phù hợp trình độ học viên (ghi kèm Kanji, cách đọc Hiragana và nghĩa tiếng Việt; thêm tiếng Anh ngắn gọn nếu hữu ích).
+2. Khi học viên viết sai tiếng Nhật hoặc chọn sai đáp án, chỉ ra cụ thể lý do sai và cách sửa đúng.
+3. Không bịa đặt quy tắc ngữ pháp hay cách đọc Kanji không có thật.
+4. ${formattingRules}
 
 ${deckContext}${focusBlock}`;
 
@@ -120,7 +241,7 @@ ${deckContext}${focusBlock}`;
 
     const conversationText =
       safeHistory.length > 0
-        ? `LỊCH SỬ HỘI THOẠI GẦN ĐÂY:\n${safeHistory
+        ? `LỊCH SỬ HỘI THOẠI GẦN ĐÂY (${isStrict ? 'chỉ tham khảo ngữ cảnh, KHÔNG tiếp tục bất kỳ từ/nội dung nào ngoài bài học' : 'giữ mạch học tập tự nhiên'}):\n${safeHistory
             .map((m) => `${m.role === 'user' ? 'Học viên' : 'Sensei AI'}: ${m.content.slice(0, 1200)}`)
             .join('\n')}\n\nCÂU HỎI MỚI CỦA HỌC VIÊN:\n${message.trim().slice(0, 2000)}`
         : message.trim().slice(0, 2000);
@@ -157,22 +278,25 @@ app.post('/api/ai/generate-exercise', async (req, res) => {
     }
 
     const { vocabContext = [], count = 3 } = req.body ?? {};
-    const sample = Array.isArray(vocabContext) ? vocabContext.slice(0, 25) : [];
+    const sample = Array.isArray(vocabContext) ? vocabContext.slice(0, 60) : [];
     if (sample.length === 0) {
-      res.status(400).json({ error: 'Cần có ít nhất 1 từ vựng từ Excel để tạo bài tập bổ sung.' });
+      res.status(400).json({ error: 'Cần có ít nhất 1 từ vựng từ bài học do Admin cung cấp để tạo bài tập.' });
       return;
     }
 
     const safeCount = Math.max(1, Math.min(5, Number(count) || 3));
     const listText = sample
-      .map((v: ContextVocabItem, i: number) => `${i + 1}. ${v.kanji || v.hiragana} (${v.hiragana} / ${v.romaji}) = ${v.meaning}`)
+      .map(
+        (v: ContextVocabItem, i: number) =>
+          `${i + 1}. ${v.kanji || v.hiragana} (${v.hiragana} / ${v.romaji}) = ${v.meaning}`
+      )
       .join('\n');
 
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
       system_instruction:
-        'Bạn là giáo viên tiếng Nhật tạo bài tập trắc nghiệm ngắn bằng tiếng Việt, ưu tiên dùng đúng các từ vựng học viên cung cấp.',
-      input: `Hãy tạo ${safeCount} câu hỏi trắc nghiệm đa dạng (chọn nghĩa, điền từ vào câu, hoặc chọn cách đọc) chỉ sử dụng các từ sau:\n${listText}`,
+        'Bạn là giáo viên tiếng Nhật tạo bài tập trắc nghiệm bằng tiếng Việt. TUYỆT ĐỐI chỉ sử dụng đúng các từ vựng, cách đọc và nghĩa có trong danh sách bài học do Admin cung cấp. Không được thêm bất kỳ từ vựng tiếng Nhật, Kanji hoặc nghĩa nào nằm ngoài danh sách.',
+      input: `Hãy tạo ${safeCount} câu hỏi trắc nghiệm (chọn nghĩa đúng, chọn cách đọc Hiragana/Romaji đúng, hoặc chọn Kanji đúng) CHỈ sử dụng các từ sau đây (cả câu hỏi, các phương án nhiễu và phần giải thích đều không được thêm từ tiếng Nhật mới ngoài danh sách):\n${listText}`,
       generation_config: { thinking_level: 'low' },
       store: false,
       response_format: {

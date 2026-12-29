@@ -175,6 +175,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "dedupeKey", "type", "title", "xpEarned", "dateKey", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public leaderboard ranking row with zero PII. Auto-created by verified learners on sign-in and fully controllable by the verified admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "xp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "masteredCount": { "type": "integer" },
+        "isHidden": { "type": "boolean" },
+        "isAdminManaged": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "xp", "level", "streakDays", "masteredCount", "isHidden", "isAdminManaged", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -217,6 +237,10 @@
     "/users/{userId}/activity/{activityId}": {
       "schema": { "$ref": "ActivityEvent" },
       "description": "Idempotent XP ledger events owned by userId."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "LeaderboardEntry" },
+      "description": "Public online leaderboard readable by all visitors; learners can auto-sync their own row unless locked by admin; admin has full CRUD control."
     }
   }
 }

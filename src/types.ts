@@ -1,12 +1,42 @@
 export type AppTab =
   | 'dashboard'
   | 'vocabulary'
+  | 'middle_school'
+  | 'kanji'
+  | 'grammar'
   | 'practice'
   | 'quiz'
-  | 'grammar'
+  | 'jlpt'
+  | 'listening'
   | 'tutor'
+  | 'culture'
+  | 'notebook'
+  | 'leaderboard'
   | 'achievements'
   | 'profile';
+
+export type JlptLevel = 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
+
+export type ThcsGrade = 6 | 7 | 8 | 9;
+
+export interface CustomAppearance {
+  customBgColor: string | null;
+  wallpaperPreset: string | null;
+  hasCustomWallpaper: boolean;
+  wallpaperOpacity: number;
+  wallpaperBlur: number;
+}
+
+export type ThemePreset = 'sakura' | 'indigo' | 'matcha' | 'fuji';
+
+export type TutorMode =
+  | 'general'
+  | 'grammar'
+  | 'vocabulary'
+  | 'translation'
+  | 'conversation'
+  | 'jlpt'
+  | 'correction';
 
 export type PracticeMode =
   | 'jp-to-vi'
@@ -60,6 +90,121 @@ export interface VocabProgress {
   wrongCount: number;
   lastReviewedAt: number | null;
   updatedAt: number;
+}
+
+export interface SrsState {
+  vocabId: string;
+  intervalDays: number;
+  easeFactor: number;
+  reps: number;
+  lapses: number;
+  dueAt: number;
+  lastRatedAt: number;
+}
+
+export interface MistakeEntry {
+  id: string;
+  source: 'quiz' | 'jlpt' | 'kanji' | 'practice';
+  prompt: string;
+  userAnswer: string;
+  correctAnswer: string;
+  explanation: string;
+  createdAt: number;
+  resolved: boolean;
+}
+
+export interface JlptExamRecord {
+  id: string;
+  level: JlptLevel;
+  section: 'all' | 'vocab' | 'grammar' | 'reading' | 'listening';
+  totalQuestions: number;
+  correctCount: number;
+  score: number;
+  durationSeconds: number;
+  passed: boolean;
+  createdAt: number;
+}
+
+export interface StudyScheduleItem {
+  id: string;
+  day: string;
+  timeSlot: string;
+  focus: string;
+  minutes: number;
+  completed: boolean;
+}
+
+export interface VocabCollection {
+  id: string;
+  name: string;
+  vocabIds: string[];
+  createdAt: number;
+}
+
+export interface PlatformLocalState {
+  themePreset: ThemePreset;
+  targetJlpt: JlptLevel;
+  customAvatarUrl: string | null;
+  appearance: CustomAppearance;
+  musicVolume: number;
+  musicLoop: boolean;
+  completedThcsLessons: string[];
+  srsMap: Record<string, SrsState>;
+  kanjiMastered: string[];
+  kanjiBookmarks: string[];
+  grammarBookmarks: string[];
+  mistakes: MistakeEntry[];
+  jlptHistory: JlptExamRecord[];
+  studyMinutesByDate: Record<string, number>;
+  dailyRewardDate: string | null;
+  schedule: StudyScheduleItem[];
+  collections: VocabCollection[];
+  completedMissionsByDate: Record<string, string[]>;
+  customKanji: KanjiEntry[];
+  customJlptQuestions: JlptQuestion[];
+}
+
+export interface KanjiEntry {
+  char: string;
+  jlpt: JlptLevel;
+  hanViet: string;
+  meaningVi: string;
+  meaningEn: string;
+  onyomi: string[];
+  kunyomi: string[];
+  strokeCount: number;
+  radical: string;
+  radicalMeaning: string;
+  similar: string[];
+  examples: Array<{ word: string; reading: string; meaning: string }>;
+  sentence?: { jp: string; reading: string; vi: string };
+}
+
+export interface GrammarLesson {
+  id: string;
+  jlpt: JlptLevel;
+  pattern: string;
+  titleVi: string;
+  titleEn: string;
+  formation: string;
+  usageVi: string;
+  usageEn: string;
+  examples: Array<{ jp: string; reading: string; vi: string; en: string }>;
+  commonMistake: string;
+  compareSimilar?: string;
+}
+
+export interface JlptQuestion {
+  id: string;
+  level: JlptLevel;
+  section: 'vocab' | 'grammar' | 'reading' | 'listening';
+  difficulty: DifficultyLevel;
+  passage?: string;
+  audioText?: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
 }
 
 export interface GrammarSection {
@@ -122,6 +267,22 @@ export interface UserProfile {
   updatedAt: number;
 }
 
+export interface LeaderboardEntry {
+  id: string;
+  ownerId: string;
+  displayName: string;
+  avatarUrl: string;
+  xp: number;
+  level: number;
+  streakDays: number;
+  masteredCount: number;
+  isHidden: boolean;
+  isAdminManaged: boolean;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AchievementDef {
   id: string;
   title: string;
@@ -160,6 +321,7 @@ export interface TutorMessage {
   content: string;
   createdAt: number;
   error?: boolean;
+  mode?: TutorMode;
 }
 
 export interface ParsedExcelSheet {

@@ -15,6 +15,7 @@ import {
 import {
   ActivityEvent,
   GrammarSection,
+  LeaderboardEntry,
   QuizResult,
   UserProfile,
   VocabDeck,
@@ -800,3 +801,159 @@ export async function publishLegacyCatalogToPublic(
     await publishGrammarBatchToPublic(uid, catalog.grammar);
   }
 }
+
+// =========================================================================
+// Public Online Leaderboard (Auto-join for learners · Full Admin CRUD)
+// =========================================================================
+
+function sanitizePublicAvatar(url: string | null | undefined): string {
+  if (!url || typeof url !== 'string') return '';
+  if (url.startsWith('data:')) return '';
+  if (url.includes('/src/assets/images/')) return '';
+  return truncate(url, 300);
+}
+
+export async function loadLeaderboard(): Promise<LeaderboardEntry[]> {
+  if (!db) return [];
+  const path = 'leaderboard';
+  try {
+    const snap = await getDocs(fsQuery(collection(db, 'leaderboard'), limit(200)));
+    return snap.docs
+      .map((d) => {
+        const x = d.data();
+        const rawAvatar = typeof x.avatarUrl === 'string' ? x.avatarUrl : '';
+        return {
+          id: d.id,
+          ownerId: String(x.ownerId ?? d.id),
+          displayName: String(x.displayName ?? 'Học viên'),
+          avatarUrl: rawAvatar && !rawAvatar.startsWith('data:') ? normalizeAvatarUrl(rawAvatar) : DEFAULT_AVATAR_URL,
+          xp: Number(x.xp ?? 0),
+          level: Math.max(1, Number(x.level ?? 1)),
+          streakDays: Number(x.streakDays ?? 0),
+          masteredCount: Number(x.masteredCount ?? 0),
+          isHidden: Boolean(x.isHidden),
+          isAdminManaged: Boolean(x.isAdminManaged),
+          note: String(x.note ?? ''),
+          createdAt: toMillis(x.createdAt),
+          updatedAt: toMillis(x.updatedAt),
+        };
+      })
+      .sort((a, b) => b.xp - a.xp || b.masteredCount - a.masteredCount || b.streakDays - a.streakDays);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface MyLeaderboardSyncPayload {
+  displayName: string;
+  avatarUrl: string;
+  xp: number;
+  level: number;
+  streakDays: number;
+  masteredCount: number;
+}
+
+function toSafeInt(val: unknown, min: number, max: number): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+export async function syncMyLeaderboardEntry(
+  uid: string,
+  payload: MyLeaderboardSyncPayload
+): Promise<'created' | 'updated' | 'skipped'> {
+  if (!db || !uid) return 'skipped';
+  const entryId = safeId(uid, 'u');
+  const path = `leaderboard/${entryId}`;
+  let currentOp: OperationType = OperationType.GET;
+  try {
+    const ref = doc(db, 'leaderboard', entryId);
+    const snap = await getDoc(ref);
+    const safeName = truncate(String(payload.displayName ?? '').trim(), 80) || 'Học viên tiếng Nhật';
+    const safeAvatar = sanitizePublicAvatar(payload.avatarUrl);
+    const safeXp = toSafeInt(payload.xp, 0, 10000000);
+    const safeLevel = toSafeInt(payload.level, 1, 1000);
+    const safeStreak = toSafeInt(payload.streakDays, 0, 10000);
+    const safeMastered = toSafeInt(payload.masteredCount, 0, 50000);
+
+    if (!snap.exists()) {
+      currentOp = OperationType.CREATE;
+      await setDoc(ref, {
+        ownerId: entryId,
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        xp: safeXp,
+        level: safeLevel,
+        streakDays: safeStreak,
+        masteredCount: safeMastered,
+        isHidden: false,
+        isAdminManaged: false,
+        note: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return 'created';
+    }
+
+    const cur = snap.data();
+
+    const unchanged =
+      String(cur.displayName ?? '') === safeName &&
+      String(cur.avatarUrl ?? '') === safeAvatar &&
+      Number(cur.xp ?? 0) === safeXp &&
+      Number(cur.level ?? 1) === safeLevel &&
+      Number(cur.streakDays ?? 0) === safeStreak &&
+      Number(cur.masteredCount ?? 0) === safeMastered;
+
+    if (unchanged) return 'skipped';
+
+    currentOp = OperationType.UPDATE;
+    await updateDoc(ref, {
+      displayName: safeName,
+      avatarUrl: safeAvatar,
+      xp: safeXp,
+      level: safeLevel,
+      streakDays: safeStreak,
+      masteredCount: safeMastered,
+      updatedAt: serverTimestamp(),
+    });
+    return 'updated';
+  } catch (error) {
+    handleFirestoreError(error, currentOp, path);
+  }
+}
+
+export async function adminUpdateLeaderboardModeration(
+  entryId: string,
+  moderation: {
+    isHidden: boolean;
+    note: string;
+  }
+): Promise<void> {
+  if (!db) return;
+  const id = safeId(entryId, 'lb');
+  const path = `leaderboard/${id}`;
+  try {
+    await updateDoc(doc(db, 'leaderboard', id), {
+      isHidden: Boolean(moderation.isHidden),
+      note: truncate(String(moderation.note ?? '').trim(), 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteLeaderboardEntry(entryId: string): Promise<void> {
+  if (!db) return;
+  const id = safeId(entryId, 'lb');
+  const path = `leaderboard/${id}`;
+  try {
+    await deleteDoc(doc(db, 'leaderboard', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+

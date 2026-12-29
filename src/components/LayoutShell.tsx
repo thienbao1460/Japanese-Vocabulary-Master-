@@ -4,22 +4,30 @@ import {
   BookOpen,
   Bot,
   Cloud,
+  Compass,
   FileSpreadsheet,
   GraduationCap,
+  Headphones,
+  Languages,
   LayoutDashboard,
   Library,
   Menu,
   Moon,
+  Music,
+  NotebookPen,
   PenLine,
   RefreshCw,
+  School,
   ShieldCheck,
   Sun,
+  Trophy,
   UserCircle,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { AppTab, UserComputedStats, UserProfile } from '../types';
+import { AppTab, CustomAppearance, ThemePreset, UserComputedStats, UserProfile } from '../types';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
+import { resolveWallpaperSrc } from '../lib/appearancePresets';
 
 interface LayoutShellProps {
   activeTab: AppTab;
@@ -27,7 +35,14 @@ interface LayoutShellProps {
   profile: UserProfile;
   stats: UserComputedStats;
   theme: 'light' | 'dark';
+  themePreset: ThemePreset;
+  customAvatarUrl?: string | null;
+  appearance?: CustomAppearance;
+  customWallpaperUrl?: string | null;
+  musicPlaying?: boolean;
+  onToggleMusicPanel?: () => void;
   onToggleTheme: () => void;
+  onSelectThemePreset: (preset: ThemePreset) => void;
   onOpenImport: () => void;
   onOpenAuth: () => void;
   onRefreshPublic: () => void;
@@ -37,20 +52,54 @@ interface LayoutShellProps {
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: Array<{
-  id: AppTab;
-  label: string;
-  jpLabel: string;
-  icon: React.ComponentType<{ className?: string }>;
+const NAV_GROUPS: Array<{
+  title: string;
+  items: Array<{
+    id: AppTab;
+    label: string;
+    jpLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
 }> = [
-  { id: 'dashboard', label: 'Tổng quan', jpLabel: 'ホーム', icon: LayoutDashboard },
-  { id: 'vocabulary', label: 'Học từ vựng', jpLabel: '単語', icon: BookOpen },
-  { id: 'practice', label: 'Luyện tập', jpLabel: '練習', icon: PenLine },
-  { id: 'quiz', label: 'Kiểm tra', jpLabel: 'テスト', icon: GraduationCap },
-  { id: 'grammar', label: 'Ngữ pháp', jpLabel: '文法', icon: Library },
-  { id: 'tutor', label: 'AI Tutor', jpLabel: '先生AI', icon: Bot },
-  { id: 'achievements', label: 'Thành tích', jpLabel: '達成', icon: Award },
-  { id: 'profile', label: 'Cá nhân', jpLabel: 'プロフィール', icon: UserCircle },
+  {
+    title: 'Học tập',
+    items: [
+      { id: 'dashboard', label: 'Tổng quan', jpLabel: 'ホーム', icon: LayoutDashboard },
+      { id: 'middle_school', label: 'Tiếng Nhật THCS', jpLabel: '中学校', icon: School },
+      { id: 'vocabulary', label: 'Từ vựng & SRS', jpLabel: '単語', icon: BookOpen },
+      { id: 'kanji', label: 'Kanji Master', jpLabel: '漢字', icon: Languages },
+      { id: 'grammar', label: 'Ngữ pháp', jpLabel: '文法', icon: Library },
+      { id: 'listening', label: 'Nghe & Nói', jpLabel: '聴解', icon: Headphones },
+    ],
+  },
+  {
+    title: 'Luyện thi & AI',
+    items: [
+      { id: 'practice', label: 'Luyện tập', jpLabel: '練習', icon: PenLine },
+      { id: 'quiz', label: 'Kiểm tra', jpLabel: 'テスト', icon: GraduationCap },
+      { id: 'jlpt', label: 'Thi thử JLPT', jpLabel: '模試', icon: Award },
+      { id: 'tutor', label: 'AI Tutor', jpLabel: '先生AI', icon: Bot },
+    ],
+  },
+  {
+    title: 'Khám phá & Cá nhân',
+    items: [
+      { id: 'culture', label: 'Văn hóa Nhật', jpLabel: '文化', icon: Compass },
+      { id: 'notebook', label: 'Sổ tay & Lịch', jpLabel: 'ノート', icon: NotebookPen },
+      { id: 'leaderboard', label: 'Bảng xếp hạng', jpLabel: '順位表', icon: Trophy },
+      { id: 'achievements', label: 'Thành tích', jpLabel: '達成', icon: Award },
+      { id: 'profile', label: 'Cá nhân', jpLabel: '設定', icon: UserCircle },
+    ],
+  },
+];
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+const THEME_SWATCHES: Array<{ id: ThemePreset; label: string; color: string }> = [
+  { id: 'sakura', label: 'Sakura', color: '#c8372d' },
+  { id: 'indigo', label: 'Aizome', color: '#274c8c' },
+  { id: 'matcha', label: 'Matcha', color: '#3d6e47' },
+  { id: 'fuji', label: 'Fuji', color: '#6d4ff0' },
 ];
 
 export function LayoutShell({
@@ -59,7 +108,14 @@ export function LayoutShell({
   profile,
   stats,
   theme,
+  themePreset,
+  customAvatarUrl,
+  appearance,
+  customWallpaperUrl,
+  musicPlaying = false,
+  onToggleMusicPanel,
   onToggleTheme,
+  onSelectThemePreset,
   onOpenImport,
   onOpenAuth,
   onRefreshPublic,
@@ -70,7 +126,15 @@ export function LayoutShell({
 }: LayoutShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const currentNav = ALL_NAV_ITEMS.find((n) => n.id === activeTab) ?? ALL_NAV_ITEMS[0];
+  const effectiveAvatar =
+    customAvatarUrl ||
+    (profile.avatarUrl && profile.avatarUrl !== DEFAULT_AVATAR_URL ? profile.avatarUrl : null) ||
+    user?.photoURL ||
+    DEFAULT_AVATAR_URL;
+  const activeWallpaperSrc = appearance?.hasCustomWallpaper
+    ? customWallpaperUrl || resolveWallpaperSrc(appearance?.wallpaperPreset ?? null)
+    : resolveWallpaperSrc(appearance?.wallpaperPreset ?? null);
 
   const handleNav = (id: AppTab) => {
     onSelectTab(id);
@@ -80,86 +144,113 @@ export function LayoutShell({
   const SidebarContent = (
     <div className="flex flex-col h-full">
       {/* Brand */}
-      <div className="px-5 py-5 flex items-center justify-between gap-2">
+      <div className="px-5 py-4 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]">
         <button
           type="button"
           onClick={() => handleNav('dashboard')}
-          className="flex items-center gap-3 text-left cursor-pointer group"
+          className="flex items-center gap-3 text-left cursor-pointer"
         >
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-sky-400 text-white flex items-center justify-center font-jp font-bold text-lg shadow-sm shrink-0">
+          <div className="w-10 h-10 rounded-xl theme-btn-primary flex items-center justify-center font-jp font-bold text-lg shadow-xs shrink-0">
             日
           </div>
           <div className="min-w-0">
-            <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 leading-tight truncate">
+            <div className="font-display font-bold text-sm text-[var(--text-primary)] leading-tight truncate">
               Nihongo Master
             </div>
-            <div className="font-jp text-[11px] text-violet-600 dark:text-violet-300 leading-tight mt-0.5">
-              日本語学習
+            <div className="font-jp text-[11px] theme-accent-text leading-tight mt-0.5">
+              日本語学習プラットフォーム
             </div>
           </div>
         </button>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="lg:hidden p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] cursor-pointer"
           aria-label="Đóng menu"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Nav */}
-      <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto" aria-label="Điều hướng chính">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleNav(item.id)}
-              className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
-                active
-                  ? 'bg-violet-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-violet-50 dark:hover:bg-violet-500/10 hover:text-violet-700 dark:hover:text-violet-200'
-              }`}
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <Icon className="w-[18px] h-[18px] shrink-0" />
-                <span className="truncate whitespace-nowrap">{item.label}</span>
-              </span>
-              <span
-                className={`font-jp text-[11px] shrink-0 ${
-                  active ? 'text-violet-100' : 'text-slate-400 dark:text-slate-500'
-                }`}
-              >
-                {item.jpLabel}
-              </span>
-            </button>
-          );
-        })}
+      {/* Grouped Navigation */}
+      <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto" aria-label="Điều hướng chính">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title} className="space-y-1">
+            <div className="px-3 text-[11px] font-medium text-[var(--text-secondary)]">
+              {group.title}
+            </div>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'theme-btn-primary shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate whitespace-nowrap">{item.label}</span>
+                  </span>
+                  <span
+                    className={`font-jp text-[10px] shrink-0 ${
+                      active ? 'opacity-85' : 'opacity-65'
+                    }`}
+                  >
+                    {item.jpLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
-      {/* Level progress footer */}
-      <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
-        <div className="p-3 rounded-xl bg-violet-50/80 dark:bg-violet-500/10">
+      {/* Theme Swatches + Level Footer */}
+      <div className="p-3.5 border-t border-[var(--border-subtle)] space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[11px] font-medium text-[var(--text-secondary)]">Chủ đề</span>
+          <div className="flex items-center gap-1.5">
+            {THEME_SWATCHES.map((sw) => (
+              <button
+                key={sw.id}
+                type="button"
+                title={sw.label}
+                aria-label={`Chủ đề ${sw.label}`}
+                onClick={() => onSelectThemePreset(sw.id)}
+                className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
+                  themePreset === sw.id ? 'ring-2 ring-offset-2 ring-[var(--text-primary)] scale-105' : 'opacity-75 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: sw.color }}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="p-3 rounded-xl bg-[var(--accent-soft)]">
           <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="font-semibold text-violet-900 dark:text-violet-200 tabular-nums">
+            <span className="font-semibold text-[var(--text-primary)] tabular-nums">
               Cấp độ {stats.level}
             </span>
-            <span className="font-mono-num text-violet-700 dark:text-violet-300">
+            <span className="font-mono-num theme-accent-text font-semibold">
               {stats.xp} XP
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-violet-200/70 dark:bg-violet-950 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-violet-500 to-sky-400 transition-all duration-300"
+              className="h-full rounded-full transition-all duration-300"
               style={{
+                backgroundColor: 'var(--accent)',
                 width: `${Math.min(100, Math.round((stats.levelXpCurrent / Math.max(1, stats.levelXpNext)) * 100))}%`,
               }}
             />
           </div>
-          <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 tabular-nums">
+          <div className="text-[11px] text-[var(--text-secondary)] mt-1.5 tabular-nums">
             Chuỗi học: {stats.streakDays} ngày
           </div>
         </div>
@@ -167,41 +258,68 @@ export function LayoutShell({
         <button
           type="button"
           onClick={onOpenAuth}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-left cursor-pointer"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--surface-muted)] transition-colors text-left cursor-pointer"
         >
           <img
-            src={user?.photoURL || profile.avatarUrl || DEFAULT_AVATAR_URL}
+            src={effectiveAvatar}
             alt={profile.displayName}
             referrerPolicy="no-referrer"
-            className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+            className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border-subtle)]"
           />
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+            <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
               {user?.displayName || profile.displayName}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
-              {isAdmin && <ShieldCheck className="w-3 h-3 text-violet-500 shrink-0" />}
+            <div className="text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1">
+              {isAdmin && <ShieldCheck className="w-3 h-3 theme-accent-text shrink-0" />}
               <span className="truncate">
                 {syncing
                   ? 'Đang đồng bộ...'
                   : isAdmin
                   ? 'Quản trị viên (Admin)'
                   : user
-                  ? 'Học viên · Chỉ xem'
+                  ? 'Học viên · Đã kết nối'
                   : 'Khách · Chỉ xem'}
               </span>
             </div>
           </div>
-          <Cloud className="w-4 h-4 text-sky-500 shrink-0" />
+          <Cloud className="w-4 h-4 text-[var(--accent-secondary)] shrink-0" />
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen app-bg-mesh text-[var(--text-primary)] flex">
+    <div
+      className={`min-h-screen relative text-[var(--text-primary)] flex ${
+        appearance?.customBgColor ? '' : 'app-bg-mesh'
+      }`}
+      style={
+        appearance?.customBgColor
+          ? { backgroundColor: appearance.customBgColor }
+          : undefined
+      }
+    >
+      {/* Optional custom wallpaper backdrop */}
+      {activeWallpaperSrc && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
+        >
+          <img
+            src={activeWallpaperSrc}
+            alt=""
+            className="w-full h-full object-cover scale-105"
+            style={{
+              opacity: appearance?.wallpaperOpacity ?? 0.24,
+              filter: appearance?.wallpaperBlur ? `blur(${appearance.wallpaperBlur}px)` : undefined,
+            }}
+          />
+        </div>
+      )}
+
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200/80 dark:border-slate-800 glass-surface sticky top-0 h-screen">
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] glass-surface sticky top-0 h-screen z-20">
         {SidebarContent}
       </aside>
 
@@ -212,46 +330,61 @@ export function LayoutShell({
             className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-white dark:bg-[#171A26] border-r border-slate-200 dark:border-slate-800 shadow-2xl">
+          <aside className="relative z-10 w-72 max-w-[84vw] h-full bg-[var(--surface)] border-r border-[var(--border-subtle)] shadow-2xl">
             {SidebarContent}
           </aside>
         </div>
       )}
 
       {/* Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200/70 dark:border-slate-800 glass-surface flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 lg:px-8 border-b border-[var(--border-subtle)] glass-surface flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Mở menu"
-              className="lg:hidden p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="lg:hidden p-2 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0 flex items-center gap-2">
-              <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 dark:text-slate-100 truncate whitespace-nowrap">
+              <h1 className="font-display font-bold text-base sm:text-lg text-[var(--text-primary)] truncate whitespace-nowrap">
                 {currentNav.label}
               </h1>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden sm:inline">
+              <span aria-hidden="true" className="text-[var(--border-subtle)] hidden sm:inline">
                 /
               </span>
-              <span className="font-jp text-xs text-slate-500 dark:text-slate-400 hidden sm:inline whitespace-nowrap">
+              <span className="font-jp text-xs text-[var(--text-secondary)] hidden sm:inline whitespace-nowrap">
                 {currentNav.jpLabel}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {onToggleMusicPanel && (
+              <button
+                type="button"
+                onClick={onToggleMusicPanel}
+                title="Mở trình phát nhạc nền"
+                aria-label="Mở trình phát nhạc nền"
+                className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                  musicPlaying
+                    ? 'border-[var(--accent)] theme-accent-soft theme-accent-text'
+                    : 'theme-surface text-[var(--text-primary)] hover:bg-[var(--surface-muted)]'
+                }`}
+              >
+                <Music className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onRefreshPublic}
               disabled={syncing}
               title="Tải dữ liệu Excel mới nhất từ Admin"
               aria-label="Làm mới dữ liệu"
-              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border theme-surface text-[var(--text-primary)] hover:bg-[var(--surface-muted)] disabled:opacity-50 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
               <span className="hidden md:inline">Làm mới</span>
@@ -260,7 +393,7 @@ export function LayoutShell({
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl theme-btn-primary text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">Nhập Excel</span>
@@ -269,7 +402,7 @@ export function LayoutShell({
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl theme-btn-primary text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Cloud className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">Đăng nhập</span>
@@ -279,7 +412,7 @@ export function LayoutShell({
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+              className="p-2 rounded-xl border theme-surface text-[var(--text-primary)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer shrink-0"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -287,7 +420,7 @@ export function LayoutShell({
         </header>
 
         {/* Page Viewport */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1320px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1360px] w-full mx-auto">
           {children}
         </main>
       </div>

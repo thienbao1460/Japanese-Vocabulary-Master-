@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Brain,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -15,14 +16,17 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { VocabDeck, VocabItem } from '../types';
+import { SrsState, VocabDeck, VocabItem } from '../types';
 import { speakJapanese } from '../lib/tts';
+import { formatIntervalLabel, SrsRating } from '../lib/srs';
 import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
 
 interface VocabularyViewProps {
   decks: VocabDeck[];
   vocab: VocabItem[];
   isAdmin: boolean;
+  srsMap?: Record<string, SrsState>;
+  onRateSrs?: (vocabId: string, rating: SrsRating) => void;
   onRefreshPublic: () => void;
   onOpenImport: () => void;
   onToggleMastered: (id: string) => void;
@@ -49,6 +53,8 @@ export function VocabularyView({
   decks,
   vocab,
   isAdmin,
+  srsMap = {},
+  onRateSrs,
   onRefreshPublic,
   onOpenImport,
   onToggleMastered,
@@ -57,7 +63,7 @@ export function VocabularyView({
   onAddOrEditVocab,
   onDeleteVocab,
 }: VocabularyViewProps) {
-  const [viewMode, setViewMode] = useState<'flashcard' | 'list'>('flashcard');
+  const [viewMode, setViewMode] = useState<'flashcard' | 'srs' | 'list'>('flashcard');
   const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedKanaRow, setSelectedKanaRow] = useState<string>('all');
@@ -286,6 +292,23 @@ export function VocabularyView({
                 <Layers className="w-3.5 h-3.5" />
                 Flashcard
               </button>
+              {onRateSrs && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('srs');
+                    setIsFlipped(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    viewMode === 'srs'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5" />
+                  Ôn SRS ({vocab.filter((v) => !srsMap[v.id] || srsMap[v.id].dueAt <= Date.now()).length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
@@ -608,6 +631,136 @@ export function VocabularyView({
             </button>
           </div>
         </div>
+      ) : viewMode === 'srs' && onRateSrs ? (
+        (() => {
+          const now = Date.now();
+          const dueQueue = filteredVocab.filter((item) => {
+            const st = srsMap[item.id];
+            return !st || st.dueAt <= now;
+          });
+          const activeCard = dueQueue[0] ?? null;
+
+          if (!activeCard) {
+            return (
+              <div className="max-w-xl mx-auto rounded-2xl border theme-surface p-10 text-center space-y-3">
+                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+                <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
+                  Hoàn thành toàn bộ thẻ SRS đến hạn!
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Bạn đã ôn hết các thẻ lặp lại ngắt quãng trong bộ lọc hiện tại. Quay lại khi có thẻ đến hạn tiếp theo nhé.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('flashcard')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl theme-btn-primary text-sm font-semibold cursor-pointer"
+                >
+                  Chuyển sang Flashcard tự do
+                </button>
+              </div>
+            );
+          }
+
+          const cardState = srsMap[activeCard.id];
+          const ratings: Array<{ id: SrsRating; label: string; hint: string; cls: string }> = [
+            { id: 'again', label: 'Học lại', hint: '10 phút', cls: 'border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10' },
+            { id: 'hard', label: 'Khó', hint: formatIntervalLabel((cardState?.reps ?? 0) === 0 ? 1 : Math.max(1, Math.round((cardState?.intervalDays ?? 1) * 1.2))), cls: 'border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/10' },
+            { id: 'good', label: 'Ổn', hint: formatIntervalLabel((cardState?.reps ?? 0) === 0 ? 1 : (cardState?.reps ?? 0) === 1 ? 6 : Math.max(2, Math.round((cardState?.intervalDays ?? 1) * (cardState?.easeFactor ?? 2.5)))), cls: 'border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10' },
+            { id: 'easy', label: 'Dễ', hint: formatIntervalLabel((cardState?.reps ?? 0) === 0 ? 4 : (cardState?.reps ?? 0) === 1 ? 10 : Math.max(4, Math.round((cardState?.intervalDays ?? 1) * (cardState?.easeFactor ?? 2.5) * 1.3))), cls: 'border-sky-300 dark:border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-500/10' },
+          ];
+
+          return (
+            <div className="max-w-2xl mx-auto space-y-5">
+              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] tabular-nums">
+                <span>Ôn tập lặp lại ngắt quãng (SM-2) · Còn {dueQueue.length} thẻ đến hạn</span>
+                <span>{cardState ? `Đã lặp ${cardState.reps} lần · Ease ${cardState.easeFactor}` : 'Thẻ mới'}</span>
+              </div>
+
+              <div
+                className="rounded-3xl border theme-surface p-8 min-h-[290px] flex flex-col justify-between text-center cursor-pointer"
+                onClick={() => setIsFlipped((prev) => !prev)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.code === 'Space') {
+                    e.preventDefault();
+                    setIsFlipped((prev) => !prev);
+                  }
+                }}
+              >
+                <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                  <span>{activeCard.category || 'Từ vựng'}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSpeak(activeCard.hiragana || activeCard.kanji);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] theme-accent-text font-semibold cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    Nghe
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 my-auto py-4">
+                  <div className="font-jp text-4xl sm:text-5xl font-bold text-[var(--text-primary)]">
+                    {activeCard.kanji || activeCard.hiragana || activeCard.romaji}
+                  </div>
+                  {isFlipped && (
+                    <>
+                      {activeCard.kanji && activeCard.hiragana && (
+                        <div className="font-jp text-lg theme-accent-text font-medium">{activeCard.hiragana}</div>
+                      )}
+                      {activeCard.romaji && (
+                        <div className="font-mono-num text-sm text-[var(--text-secondary)]">{activeCard.romaji}</div>
+                      )}
+                      <div className="font-display text-2xl font-bold text-[var(--text-primary)] pt-2">
+                        {activeCard.meaning}
+                      </div>
+                      {activeCard.note && (
+                        <p className="text-sm text-[var(--text-secondary)] max-w-md mx-auto">{activeCard.note}</p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {isFlipped ? 'Chọn mức độ nhớ của bạn bên dưới' : 'Nhấn vào thẻ để hiện đáp án'}
+                </div>
+              </div>
+
+              {isFlipped ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {ratings.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        onRateSrs(activeCard.id, r.id);
+                        setIsFlipped(false);
+                      }}
+                      className={`p-3 rounded-xl border bg-[var(--surface)] transition-colors text-center cursor-pointer ${r.cls}`}
+                    >
+                      <div className="font-semibold text-sm">{r.label}</div>
+                      <div className="text-[11px] opacity-80 tabular-nums mt-0.5">{r.hint}</div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setIsFlipped(true)}
+                    className="px-6 py-2.5 rounded-xl theme-btn-primary text-sm font-semibold cursor-pointer"
+                  >
+                    Hiện đáp án
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()
       ) : (
         /* Compact List Table View */
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#171A26] overflow-hidden">

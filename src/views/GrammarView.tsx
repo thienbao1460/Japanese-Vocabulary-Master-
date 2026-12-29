@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, HelpCircle, RotateCcw, Search, Volume2, XCircle } from 'lucide-react';
-import { GrammarSection } from '../types';
+import { Bookmark, BookOpen, CheckCircle2, GraduationCap, HelpCircle, RotateCcw, Search, Volume2, XCircle } from 'lucide-react';
+import { GrammarSection, JlptLevel } from '../types';
 import { speakJapanese } from '../lib/tts';
 import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
+import { GRAMMAR_ACADEMY } from '../data/grammarAcademy';
 
 interface GrammarViewProps {
   grammar: GrammarSection[];
   isAdmin: boolean;
+  bookmarkedIds?: string[];
+  onToggleBookmark?: (id: string) => void;
   onRefreshPublic: () => void;
   onOpenImport: () => void;
   onAwardGrammarXp: (dedupeKey: string, title: string, xp: number) => void;
@@ -72,9 +75,22 @@ function buildGrammarQuiz(sections: GrammarSection[]): GrammarQuestion[] {
   });
 }
 
-export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, onAwardGrammarXp }: GrammarViewProps) {
-  const [subTab, setSubTab] = useState<'learn' | 'practice'>('learn');
+const JLPT_LEVELS: Array<JlptLevel | 'ALL'> = ['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'];
+
+export function GrammarView({
+  grammar,
+  isAdmin,
+  bookmarkedIds = [],
+  onToggleBookmark,
+  onRefreshPublic,
+  onOpenImport,
+  onAwardGrammarXp,
+}: GrammarViewProps) {
+  const [subTab, setSubTab] = useState<'learn' | 'academy' | 'practice'>(
+    grammar.length > 0 ? 'learn' : 'academy'
+  );
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [levelFilter, setLevelFilter] = useState<JlptLevel | 'ALL'>('ALL');
   const [search, setSearch] = useState('');
 
   // Practice state
@@ -102,6 +118,16 @@ export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, o
     });
   }, [grammar, categoryFilter, search]);
 
+  const filteredAcademy = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return GRAMMAR_ACADEMY.filter((lesson) => {
+      if (levelFilter !== 'ALL' && lesson.jlpt !== levelFilter) return false;
+      if (!q) return true;
+      const hay = `${lesson.pattern} ${lesson.titleVi} ${lesson.titleEn} ${lesson.usageVi} ${lesson.usageEn} ${lesson.formation}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [levelFilter, search]);
+
   const startPractice = () => {
     const qs = buildGrammarQuiz(grammar);
     setQuestions(qs);
@@ -111,18 +137,6 @@ export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, o
     setFinished(false);
     setSubTab('practice');
   };
-
-  if (grammar.length === 0) {
-    return (
-      <EmptyDeckNotice
-        title="Chưa có dữ liệu sheet Ngữ pháp"
-        description="Ứng dụng tuyệt đối không tự bịa quy tắc ngữ pháp ngoài file của bạn. Hãy nhập file tu_vung_tieng_nhat_nhat_viet.xlsx để hiển thị đầy đủ bảng chữ cái, quy tắc phát âm, ví dụ và bài luyện tập ngữ pháp."
-        isAdmin={isAdmin}
-        onImportClick={onOpenImport}
-        onRefreshClick={onRefreshPublic}
-      />
-    );
-  }
 
   const currentQ = questions[qIdx];
 
@@ -143,63 +157,201 @@ export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, o
   return (
     <div className="space-y-5">
       {/* Controls */}
-      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#171A26] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+      <div className="rounded-2xl border theme-surface p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)]">
           <button
             type="button"
             onClick={() => setSubTab('learn')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'learn'
-                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)]'
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            Kiến thức & Bảng ({grammar.length})
+            Bảng Excel Admin ({grammar.length})
           </button>
           <button
             type="button"
-            onClick={startPractice}
+            onClick={() => setSubTab('academy')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              subTab === 'practice'
-                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+              subTab === 'academy'
+                ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)]'
             }`}
           >
-            <HelpCircle className="w-3.5 h-3.5" />
-            Luyện tập ngữ pháp
+            <GraduationCap className="w-3.5 h-3.5" />
+            Thư viện JLPT ({GRAMMAR_ACADEMY.length})
           </button>
+          {grammar.length > 0 && (
+            <button
+              type="button"
+              onClick={startPractice}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'practice'
+                  ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Luyện tập ngữ pháp
+            </button>
+          )}
         </div>
 
-        {subTab === 'learn' && (
+        {(subTab === 'learn' || subTab === 'academy') && (
           <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
             <div className="relative min-w-[200px] max-w-xs flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm quy tắc, chữ cái, ví dụ..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 text-xs text-slate-900 dark:text-slate-100"
+                placeholder={subTab === 'academy' ? 'Tìm mẫu câu, cách dùng...' : 'Tìm quy tắc, chữ cái, ví dụ...'}
+                className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas)] text-xs text-[var(--text-primary)]"
               />
             </div>
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-            >
-              <option value="all">Tất cả phân loại</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+            {subTab === 'learn' ? (
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] text-xs font-medium text-[var(--text-primary)]"
+              >
+                <option value="all">Tất cả phân loại</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-muted)]">
+                {JLPT_LEVELS.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLevelFilter(lvl)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                      levelFilter === lvl
+                        ? 'bg-[var(--surface)] theme-accent-text shadow-xs'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {lvl === 'ALL' ? 'Tất cả' : lvl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {subTab === 'learn' ? (
+      {subTab === 'academy' ? (
+        <div className="grid grid-cols-1 gap-5">
+          {filteredAcademy.length === 0 ? (
+            <div className="rounded-2xl border theme-surface p-8 text-center text-sm text-[var(--text-secondary)]">
+              Không tìm thấy mẫu ngữ pháp phù hợp.
+            </div>
+          ) : (
+            filteredAcademy.map((lesson) => {
+              const saved = bookmarkedIds.includes(lesson.id);
+              return (
+                <article
+                  key={lesson.id}
+                  className="rounded-2xl border theme-surface p-6 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold theme-accent-text">
+                        JLPT {lesson.jlpt} · {lesson.titleEn}
+                      </div>
+                      <h3 className="font-jp font-bold text-xl text-[var(--text-primary)]">
+                        {lesson.pattern}
+                      </h3>
+                      <p className="text-sm font-semibold text-[var(--text-primary)]">
+                        {lesson.titleVi}
+                      </p>
+                    </div>
+                    {onToggleBookmark && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark(lesson.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                          saved
+                            ? 'border-[var(--accent)] theme-accent-soft theme-accent-text'
+                            : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]'
+                        }`}
+                      >
+                        <Bookmark className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />
+                        {saved ? 'Đã lưu' : 'Lưu mẫu câu'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                    <div className="p-4 rounded-xl bg-[var(--canvas)] border border-[var(--border-subtle)] space-y-1.5">
+                      <div className="text-xs font-semibold text-[var(--text-secondary)]">Cấu trúc & Cách chia</div>
+                      <div className="font-jp font-medium text-[var(--text-primary)]">{lesson.formation}</div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-[var(--canvas)] border border-[var(--border-subtle)] space-y-1.5">
+                      <div className="text-xs font-semibold text-[var(--text-secondary)]">Cách dùng (VI / EN)</div>
+                      <p className="text-[var(--text-primary)] leading-relaxed">{lesson.usageVi}</p>
+                      <p className="text-xs text-[var(--text-secondary)]">{lesson.usageEn}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-semibold text-[var(--text-secondary)]">Ví dụ minh họa</div>
+                    {lesson.examples.map((ex, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3.5 rounded-xl bg-[var(--surface-muted)] flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-jp font-semibold text-[var(--text-primary)]">{ex.jp}</div>
+                          <div className="font-jp text-xs text-[var(--text-secondary)]">{ex.reading}</div>
+                          <div className="text-sm text-[var(--text-primary)] pt-0.5">{ex.vi}</div>
+                          <div className="text-xs text-[var(--text-secondary)]">{ex.en}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => speakJapanese(ex.jp)}
+                          aria-label={`Nghe ví dụ ${ex.jp}`}
+                          className="p-2 rounded-xl bg-[var(--surface)] text-[var(--accent-secondary)] hover:bg-[var(--accent-soft)] shrink-0 cursor-pointer"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+                    <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20 text-amber-900 dark:text-amber-200 leading-relaxed">
+                      <span className="font-semibold">Lỗi thường gặp: </span>
+                      {lesson.commonMistake}
+                    </div>
+                    {lesson.compareSimilar && (
+                      <div className="p-3 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--text-primary)] leading-relaxed">
+                        <span className="font-semibold theme-accent-text">So sánh: </span>
+                        {lesson.compareSimilar}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      ) : subTab === 'learn' ? (
+        grammar.length === 0 ? (
+          <EmptyDeckNotice
+            title="Chưa có dữ liệu sheet Ngữ pháp từ Admin"
+            description="Bạn có thể học ngay tại tab Thư viện JLPT phía trên, hoặc đăng nhập Admin để nhập file Excel bảng chữ cái & quy tắc ngữ pháp."
+            isAdmin={isAdmin}
+            onImportClick={onOpenImport}
+            onRefreshClick={onRefreshPublic}
+          />
+        ) : (
         <div className="space-y-5">
           {filteredSections.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#171A26] p-8 text-center text-sm text-slate-500">
@@ -287,6 +439,7 @@ export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, o
             ))
           )}
         </div>
+        )
       ) : questions.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#171A26] p-8 text-center">
           <p className="text-sm text-slate-600 dark:text-slate-400">

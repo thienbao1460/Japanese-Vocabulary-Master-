@@ -3,8 +3,17 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import {
   ActivityEvent,
   AppTab,
+  CustomAppearance,
   GrammarSection,
+  JlptExamRecord,
+  JlptLevel,
+  KanjiEntry,
+  LeaderboardEntry,
+  MistakeEntry,
+  PlatformLocalState,
   QuizResult,
+  StudyScheduleItem,
+  ThemePreset,
   UserProfile,
   VocabDeck,
   VocabItem,
@@ -19,10 +28,13 @@ import {
   testConnection,
 } from './lib/firebase';
 import {
+  adminDeleteLeaderboardEntry,
+  adminUpdateLeaderboardModeration,
   clearPersonalLocalData,
   createDefaultProfile,
   deletePublicDeckCloud,
   deletePublicVocabCloud,
+  loadLeaderboard,
   loadLegacyPrivateCatalog,
   loadLocalWorkspace,
   loadPublicCatalog,
@@ -37,6 +49,7 @@ import {
   saveLocalWorkspace,
   saveQuizResultCloud,
   saveUserProgressCloud,
+  syncMyLeaderboardEntry,
   syncProfileToCloud,
   updatePublicVocabCloud,
 } from './lib/storage';
@@ -45,24 +58,37 @@ import {
   computeUserStats,
   getDateKey,
 } from './lib/gamification';
+import { createDefaultPlatformState, loadPlatformState, savePlatformState } from './lib/learningStore';
+import { computeNextSrs, SrsRating } from './lib/srs';
+import { deleteWallpaperBlob, getWallpaperBlob, saveWallpaperBlob } from './lib/mediaStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { AuthModal } from './components/AuthModal';
+import { MusicPlayerWidget } from './components/MusicPlayerWidget';
 import { DashboardView } from './views/DashboardView';
+import { MiddleSchoolView } from './views/MiddleSchoolView';
 import { VocabularyView } from './views/VocabularyView';
+import { KanjiMasterView } from './views/KanjiMasterView';
 import { PracticeView } from './views/PracticeView';
 import { QuizView } from './views/QuizView';
+import { JlptExamView } from './views/JlptExamView';
+import { ListeningStudioView } from './views/ListeningStudioView';
 import { GrammarView } from './views/GrammarView';
 import { AiTutorView } from './views/AiTutorView';
+import { CultureCornerView } from './views/CultureCornerView';
+import { NotebookView } from './views/NotebookView';
+import { LeaderboardView } from './views/LeaderboardView';
 import { AchievementsView } from './views/AchievementsView';
 import { ProfileView } from './views/ProfileView';
 
 function MainApp() {
   const initialLocal = useMemo(() => loadLocalWorkspace(), []);
+  const initialPlatform = useMemo(() => loadPlatformState(), []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [profile, setProfile] = useState<UserProfile>(initialLocal.profile);
+  const [platformState, setPlatformState] = useState<PlatformLocalState>(initialPlatform);
   const [decks, setDecks] = useState<VocabDeck[]>(initialLocal.decks);
   const [rawVocab, setRawVocab] = useState<VocabItem[]>(initialLocal.vocab);
   const [grammar, setGrammar] = useState<GrammarSection[]>(initialLocal.grammar);
@@ -76,9 +102,17 @@ function MainApp() {
   // Admin legacy migration state
   const [legacyCatalog, setLegacyCatalog] = useState<PublicCatalog | null>(null);
 
+  // Public online leaderboard state
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+
   // Modals & UI feedback
   const [importOpen, setImportOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string | null>(null);
+  const wallpaperUrlRef = useRef<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'success' | 'error' } | null>(null);
 
   // Firebase Auth state
@@ -138,7 +172,27 @@ function MainApp() {
     [showToast]
   );
 
-  // Sync Tailwind dark class on <html>
+  // Load public online leaderboard (accessible to everyone)
+  const refreshLeaderboard = useCallback(
+    async (silent = false) => {
+      if (!firebaseEnabled) return;
+      setLeaderboardLoading(true);
+      try {
+        const list = await loadLeaderboard();
+        setLeaderboard(list);
+      } catch (err) {
+        console.error('Leaderboard load error:', err);
+        if (!silent) {
+          showToast('Chưa thể tải bảng xếp hạng.', 'error');
+        }
+      } finally {
+        setLeaderboardLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Sync Tailwind dark class and theme preset on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (profile.theme === 'dark') {
@@ -146,7 +200,57 @@ function MainApp() {
     } else {
       root.classList.remove('dark');
     }
-  }, [profile.theme]);
+    root.setAttribute('data-theme', platformState.themePreset);
+  }, [profile.theme, platformState.themePreset]);
+
+  // Persist platform learning state locally
+  useEffect(() => {
+    savePlatformState(platformState);
+  }, [platformState]);
+
+  // Hydrate custom uploaded wallpaper blob from IndexedDB
+  useEffect(() => {
+    let active = true;
+    if (platformState.appearance.hasCustomWallpaper) {
+      void getWallpaperBlob().then((blob) => {
+        if (!active || !blob) return;
+        if (wallpaperUrlRef.current) {
+          URL.revokeObjectURL(wallpaperUrlRef.current);
+        }
+        const url = URL.createObjectURL(blob);
+        wallpaperUrlRef.current = url;
+        setCustomWallpaperUrl(url);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [platformState.appearance.hasCustomWallpaper]);
+
+  useEffect(() => {
+    return () => {
+      if (wallpaperUrlRef.current) {
+        URL.revokeObjectURL(wallpaperUrlRef.current);
+        wallpaperUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  // Track active study minutes locally (once per minute while tab is visible)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const key = getDateKey();
+      setPlatformState((prev) => ({
+        ...prev,
+        studyMinutesByDate: {
+          ...prev.studyMinutesByDate,
+          [key]: (prev.studyMinutesByDate[key] ?? 0) + 1,
+        },
+      }));
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Persist to LocalStorage whenever workspace changes
   useEffect(() => {
@@ -162,12 +266,13 @@ function MainApp() {
     });
   }, [profile, decks, vocab, grammar, progressMap, quizzes, activities, awardedKeys]);
 
-  // Fetch public catalog immediately on app mount (no login required)
+  // Fetch public catalog and leaderboard immediately on app mount (no login required)
   useEffect(() => {
     if (!firebaseEnabled) return;
     void testConnection();
     void refreshPublicCatalog(true);
-  }, [refreshPublicCatalog]);
+    void refreshLeaderboard(true);
+  }, [refreshPublicCatalog, refreshLeaderboard]);
 
   // Firebase Auth listener for personal progress sync + admin privileges
   useEffect(() => {
@@ -206,6 +311,39 @@ function MainApp() {
             setProfile(mergedProfile);
             await syncProfileToCloud(nextUser.uid, mergedProfile);
           }
+
+          const effectiveProf: UserProfile = cloudUser?.profile ?? {
+            ...profile,
+            displayName:
+              profile.displayName === 'Học viên tiếng Nhật' && nextUser.displayName
+                ? nextUser.displayName
+                : profile.displayName,
+          };
+          const effectiveMastered = Object.values({
+            ...progressMap,
+            ...(cloudUser?.progressMap ?? {}),
+          }).filter((p) => p.isMastered).length;
+          // Auto-register / update this learner on the online leaderboard immediately on sign-in
+          await syncMyLeaderboardEntry(nextUser.uid, {
+            displayName: effectiveProf.displayName || nextUser.displayName || 'Học viên',
+            avatarUrl: nextUser.photoURL || effectiveProf.avatarUrl || '',
+            xp: effectiveProf.xp,
+            level: computeUserStats(
+              effectiveProf,
+              rawVocab.map((v) => ({
+                ...v,
+                isMastered: Boolean(
+                  cloudUser?.progressMap[v.id]?.isMastered ?? progressMap[v.id]?.isMastered
+                ),
+              })),
+              grammar,
+              cloudUser?.quizzes ?? quizzes,
+              cloudUser?.activities ?? activities
+            ).level,
+            streakDays: effectiveProf.streakDays,
+            masteredCount: effectiveMastered,
+          }).catch((e) => console.error('Leaderboard auto-sync error:', e));
+          await refreshLeaderboard(true);
 
           // If signed-in user is verified admin, check for old private decks to migrate
           if (isAdminUser(nextUser)) {
@@ -246,6 +384,37 @@ function MainApp() {
     () => computeUserStats(profile, vocab, grammar, quizzes, activities),
     [profile, vocab, grammar, quizzes, activities]
   );
+
+  // Debounced auto-sync of signed-in learner's stats to the public leaderboard
+  useEffect(() => {
+    if (!firebaseEnabled || !user || hydratedUidRef.current !== user.uid) return;
+    const timer = window.setTimeout(() => {
+      void syncMyLeaderboardEntry(user.uid, {
+        displayName: profile.displayName || user.displayName || 'Học viên',
+        avatarUrl: user.photoURL || profile.avatarUrl || '',
+        xp: stats.xp,
+        level: stats.level,
+        streakDays: stats.streakDays,
+        masteredCount: stats.masteredCount,
+      })
+        .then((res) => {
+          if (res !== 'skipped') {
+            void refreshLeaderboard(true);
+          }
+        })
+        .catch((e) => console.error('Leaderboard sync error:', e));
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    profile.displayName,
+    profile.avatarUrl,
+    stats.xp,
+    stats.level,
+    stats.streakDays,
+    stats.masteredCount,
+    refreshLeaderboard,
+  ]);
 
   // Idempotent XP award helper
   const awardXp = useCallback(
@@ -626,10 +795,223 @@ function MainApp() {
 
   const handleSaveQuizResult = async (result: QuizResult) => {
     setQuizzes((prev) => [result, ...prev]);
+    if (result.wrongItems.length > 0) {
+      const now = Date.now();
+      const newMistakes: MistakeEntry[] = result.wrongItems.map((w, idx) => ({
+        id: `m_quiz_${result.id}_${idx}`,
+        source: 'quiz',
+        prompt: w.question,
+        userAnswer: w.userAnswer,
+        correctAnswer: w.correctAnswer,
+        explanation: w.explanation,
+        createdAt: now,
+        resolved: false,
+      }));
+      setPlatformState((prev) => ({
+        ...prev,
+        mistakes: [...newMistakes, ...prev.mistakes].slice(0, 200),
+      }));
+    }
     const xpReward = Math.max(10, Math.round(result.score * 0.5));
     awardXp('quiz', `${result.title} (${result.score}/100)`, xpReward, `quiz_${result.id}`);
     if (user) {
       await saveQuizResultCloud(user.uid, result).catch((e) => console.error(e));
+    }
+  };
+
+  // Extended Platform handlers (persisted locally in localStorage)
+  const handleSelectThemePreset = (preset: ThemePreset) => {
+    setPlatformState((prev) => ({ ...prev, themePreset: preset }));
+  };
+
+  const handleSelectTargetJlpt = (level: JlptLevel) => {
+    setPlatformState((prev) => ({ ...prev, targetJlpt: level }));
+  };
+
+  const handleClaimDailyReward = () => {
+    const todayKey = getDateKey();
+    if (platformState.dailyRewardDate === todayKey) return;
+    setPlatformState((prev) => ({ ...prev, dailyRewardDate: todayKey }));
+    awardXp('daily_goal', 'Phần thưởng điểm danh hằng ngày', 20, `daily_reward_${todayKey}`);
+    showToast('Đã nhận +20 XP điểm danh hằng ngày!', 'success');
+  };
+
+  const handleRateSrs = (vocabId: string, rating: SrsRating) => {
+    const now = Date.now();
+    const todayKey = getDateKey(now);
+    const item = vocab.find((v) => v.id === vocabId);
+    setPlatformState((prev) => ({
+      ...prev,
+      srsMap: {
+        ...prev.srsMap,
+        [vocabId]: computeNextSrs(vocabId, prev.srsMap[vocabId], rating, now),
+      },
+    }));
+    const isGood = rating === 'good' || rating === 'easy';
+    updateProgressForVocab(vocabId, (prev) => ({
+      ...prev,
+      reviewCount: prev.reviewCount + 1,
+      correctCount: prev.correctCount + (isGood ? 1 : 0),
+      wrongCount: prev.wrongCount + (rating === 'again' ? 1 : 0),
+      isMastered: rating === 'easy' ? true : prev.isMastered,
+      lastReviewedAt: now,
+      updatedAt: now,
+    }));
+    if (isGood && item) {
+      awardXp('vocab_review', `Ôn SRS: ${item.kanji || item.hiragana}`, 3, `srs_${vocabId}_${todayKey}`);
+    }
+  };
+
+  const handleToggleKanjiMastered = (char: string) => {
+    setPlatformState((prev) => {
+      const exists = prev.kanjiMastered.includes(char);
+      const next = exists
+        ? prev.kanjiMastered.filter((c) => c !== char)
+        : [...prev.kanjiMastered, char];
+      if (!exists) {
+        awardXp('vocab_master', `Thuộc Kanji: ${char}`, 10, `kanji_master_${char}`);
+      }
+      return { ...prev, kanjiMastered: next };
+    });
+  };
+
+  const handleToggleKanjiBookmark = (char: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      kanjiBookmarks: prev.kanjiBookmarks.includes(char)
+        ? prev.kanjiBookmarks.filter((c) => c !== char)
+        : [...prev.kanjiBookmarks, char],
+    }));
+  };
+
+  const handleAddCustomKanji = (entry: KanjiEntry) => {
+    if (!requireAdmin()) return;
+    setPlatformState((prev) => ({
+      ...prev,
+      customKanji: [entry, ...prev.customKanji.filter((k) => k.char !== entry.char)],
+    }));
+    showToast(`Đã thêm chữ Kanji ${entry.char}.`, 'success');
+  };
+
+  const handleToggleGrammarBookmark = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      grammarBookmarks: prev.grammarBookmarks.includes(id)
+        ? prev.grammarBookmarks.filter((g) => g !== id)
+        : [...prev.grammarBookmarks, id],
+    }));
+  };
+
+  const handleRecordMistake = (mistake: Omit<MistakeEntry, 'id' | 'createdAt' | 'resolved'>) => {
+    const entry: MistakeEntry = {
+      ...mistake,
+      id: `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: Date.now(),
+      resolved: false,
+    };
+    setPlatformState((prev) => ({
+      ...prev,
+      mistakes: [entry, ...prev.mistakes].slice(0, 200),
+    }));
+  };
+
+  const handleSaveJlptExam = (record: JlptExamRecord) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      jlptHistory: [record, ...prev.jlptHistory].slice(0, 100),
+    }));
+  };
+
+  const handleToggleMistakeResolved = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      mistakes: prev.mistakes.map((m) => (m.id === id ? { ...m, resolved: !m.resolved } : m)),
+    }));
+  };
+
+  const handleDeleteMistake = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      mistakes: prev.mistakes.filter((m) => m.id !== id),
+    }));
+  };
+
+  const handleClearResolvedMistakes = () => {
+    setPlatformState((prev) => ({
+      ...prev,
+      mistakes: prev.mistakes.filter((m) => !m.resolved),
+    }));
+  };
+
+  const handleAddSchedule = (item: Omit<StudyScheduleItem, 'id' | 'completed'>) => {
+    const nextItem: StudyScheduleItem = {
+      ...item,
+      id: `sch_${Date.now().toString(36)}`,
+      completed: false,
+    };
+    setPlatformState((prev) => ({ ...prev, schedule: [...prev.schedule, nextItem] }));
+  };
+
+  const handleToggleSchedule = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      schedule: prev.schedule.map((s) => (s.id === id ? { ...s, completed: !s.completed } : s)),
+    }));
+  };
+
+  const handleDeleteSchedule = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      schedule: prev.schedule.filter((s) => s.id !== id),
+    }));
+  };
+
+  const handleExportPlatformJson = () => {
+    const blob = new Blob(
+      [JSON.stringify({ platformState, exportedAt: Date.now() }, null, 2)],
+      { type: 'application/json' }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nihongo_notebook_backup_${getDateKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportPlatformJson = (jsonText: string): { ok: boolean; message: string } => {
+    try {
+      const parsed = JSON.parse(jsonText) as { platformState?: Partial<PlatformLocalState> };
+      const incoming = parsed.platformState ?? (parsed as Partial<PlatformLocalState>);
+      if (!incoming || typeof incoming !== 'object') {
+        return { ok: false, message: 'Định dạng JSON không hợp lệ.' };
+      }
+      const defaults = createDefaultPlatformState();
+      setPlatformState({
+        ...defaults,
+        ...incoming,
+        srsMap: incoming.srsMap && typeof incoming.srsMap === 'object' ? incoming.srsMap : {},
+        kanjiMastered: Array.isArray(incoming.kanjiMastered) ? incoming.kanjiMastered : [],
+        kanjiBookmarks: Array.isArray(incoming.kanjiBookmarks) ? incoming.kanjiBookmarks : [],
+        grammarBookmarks: Array.isArray(incoming.grammarBookmarks) ? incoming.grammarBookmarks : [],
+        mistakes: Array.isArray(incoming.mistakes) ? incoming.mistakes : [],
+        jlptHistory: Array.isArray(incoming.jlptHistory) ? incoming.jlptHistory : [],
+        studyMinutesByDate:
+          incoming.studyMinutesByDate && typeof incoming.studyMinutesByDate === 'object'
+            ? incoming.studyMinutesByDate
+            : {},
+        schedule: Array.isArray(incoming.schedule) ? incoming.schedule : defaults.schedule,
+        collections: Array.isArray(incoming.collections) ? incoming.collections : [],
+        completedMissionsByDate:
+          incoming.completedMissionsByDate && typeof incoming.completedMissionsByDate === 'object'
+            ? incoming.completedMissionsByDate
+            : {},
+        customKanji: Array.isArray(incoming.customKanji) ? incoming.customKanji : [],
+        customJlptQuestions: Array.isArray(incoming.customJlptQuestions) ? incoming.customJlptQuestions : [],
+      });
+      return { ok: true, message: 'Đã nhập dữ liệu học tập cá nhân thành công.' };
+    } catch {
+      return { ok: false, message: 'Không thể đọc tệp JSON. Vui lòng kiểm tra lại định dạng.' };
     }
   };
 
@@ -652,7 +1034,7 @@ function MainApp() {
 
   const handleExportBackup = () => {
     const blob = new Blob(
-      [JSON.stringify({ profile, decks, vocab, grammar, quizzes, activities }, null, 2)],
+      [JSON.stringify({ profile, decks, vocab, grammar, quizzes, activities, platformState }, null, 2)],
       { type: 'application/json' }
     );
     const url = URL.createObjectURL(blob);
@@ -665,13 +1047,127 @@ function MainApp() {
 
   const handleResetLocal = () => {
     clearPersonalLocalData();
+    void deleteWallpaperBlob();
+    if (wallpaperUrlRef.current) {
+      URL.revokeObjectURL(wallpaperUrlRef.current);
+      wallpaperUrlRef.current = null;
+    }
+    setCustomWallpaperUrl(null);
     awardedKeysRef.current.clear();
     setProfile(createDefaultProfile());
+    setPlatformState(createDefaultPlatformState());
     setProgressMap({});
     setQuizzes([]);
     setActivities([]);
     setAwardedKeys([]);
     showToast('Đã đặt lại tiến độ học cá nhân trên trình duyệt này.', 'info');
+  };
+
+  // Avatar, Appearance, Music & THCS lesson handlers
+  const handleUpdateCustomAvatar = (dataUrl: string | null, publicUrl?: string) => {
+    setPlatformState((prev) => ({ ...prev, customAvatarUrl: dataUrl }));
+    if (publicUrl !== undefined) {
+      handleUpdateProfile({ avatarUrl: publicUrl });
+    }
+  };
+
+  const handleUpdateAppearance = (partial: Partial<CustomAppearance>) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      appearance: { ...prev.appearance, ...partial },
+    }));
+  };
+
+  const handleUploadWallpaper = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      showToast('Vui lòng chọn tệp hình ảnh hợp lệ.', 'error');
+      return;
+    }
+    try {
+      await saveWallpaperBlob(file);
+      if (wallpaperUrlRef.current) {
+        URL.revokeObjectURL(wallpaperUrlRef.current);
+      }
+      const url = URL.createObjectURL(file);
+      wallpaperUrlRef.current = url;
+      setCustomWallpaperUrl(url);
+      setPlatformState((prev) => ({
+        ...prev,
+        appearance: { ...prev.appearance, hasCustomWallpaper: true, wallpaperPreset: null },
+      }));
+      showToast('Đã áp dụng hình nền riêng của bạn.', 'success');
+    } catch {
+      showToast('Không thể lưu hình nền trên trình duyệt này.', 'error');
+    }
+  };
+
+  const handleClearWallpaper = async () => {
+    await deleteWallpaperBlob();
+    if (wallpaperUrlRef.current) {
+      URL.revokeObjectURL(wallpaperUrlRef.current);
+      wallpaperUrlRef.current = null;
+    }
+    setCustomWallpaperUrl(null);
+    setPlatformState((prev) => ({
+      ...prev,
+      appearance: { ...prev.appearance, hasCustomWallpaper: false, wallpaperPreset: null },
+    }));
+    showToast('Đã bỏ hình nền.', 'info');
+  };
+
+  const handleCompleteThcsLesson = (lessonId: string, title: string) => {
+    setPlatformState((prev) => {
+      if (prev.completedThcsLessons.includes(lessonId)) return prev;
+      return {
+        ...prev,
+        completedThcsLessons: [...prev.completedThcsLessons, lessonId],
+      };
+    });
+    awardXp('practice', title, 15, `thcs_${lessonId}`);
+    showToast(`Đã hoàn thành bài học: ${title} (+15 XP)`, 'success');
+  };
+
+  // Admin-only: Leaderboard moderation handlers (cannot modify member XP, mastered, streak, name, or avatar)
+  const handleAdminUpdateLeaderboardModeration = async (
+    entryId: string,
+    moderation: { isHidden: boolean; note: string }
+  ) => {
+    if (!requireAdmin()) return;
+    try {
+      await adminUpdateLeaderboardModeration(entryId, moderation);
+      await refreshLeaderboard(true);
+      showToast('Đã cập nhật trạng thái hiển thị và ghi chú.', 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Không thể cập nhật bảng xếp hạng.', 'error');
+    }
+  };
+
+  const handleAdminToggleLeaderboardHidden = async (entry: LeaderboardEntry) => {
+    if (!requireAdmin()) return;
+    try {
+      await adminUpdateLeaderboardModeration(entry.id, {
+        isHidden: !entry.isHidden,
+        note: entry.note,
+      });
+      await refreshLeaderboard(true);
+      showToast(!entry.isHidden ? 'Đã ẩn học viên khỏi bảng xếp hạng.' : 'Đã hiển thị lại học viên.', 'info');
+    } catch (e) {
+      console.error(e);
+      showToast('Không thể đổi trạng thái hiển thị.', 'error');
+    }
+  };
+
+  const handleAdminDeleteLeaderboard = async (entryId: string) => {
+    if (!requireAdmin()) return;
+    try {
+      await adminDeleteLeaderboardEntry(entryId);
+      setLeaderboard((prev) => prev.filter((item) => item.id !== entryId));
+      showToast('Đã xóa học viên khỏi bảng xếp hạng.', 'info');
+    } catch (e) {
+      console.error(e);
+      showToast('Không thể xóa học viên khỏi bảng xếp hạng.', 'error');
+    }
   };
 
   const legacyPrivateCount = legacyCatalog?.decks.length ?? 0;
@@ -683,7 +1179,14 @@ function MainApp() {
       profile={profile}
       stats={stats}
       theme={profile.theme}
+      themePreset={platformState.themePreset}
+      customAvatarUrl={platformState.customAvatarUrl}
+      appearance={platformState.appearance}
+      customWallpaperUrl={customWallpaperUrl}
+      musicPlaying={musicPlaying}
+      onToggleMusicPanel={() => setMusicOpen((prev) => !prev)}
       onToggleTheme={handleToggleTheme}
+      onSelectThemePreset={handleSelectThemePreset}
       onOpenImport={handleOpenImport}
       onOpenAuth={() => setAuthOpen(true)}
       onRefreshPublic={() => void refreshPublicCatalog(false)}
@@ -698,12 +1201,22 @@ function MainApp() {
           decks={decks}
           quizzes={quizzes}
           activities={activities}
+          platformState={platformState}
           isAdmin={isAdmin}
           legacyPrivateCount={legacyPrivateCount}
           onMigrateLegacy={() => void handleMigrateLegacy()}
           onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onClaimDailyReward={handleClaimDailyReward}
           onNavigate={setActiveTab}
           onOpenImport={handleOpenImport}
+        />
+      )}
+
+      {activeTab === 'middle_school' && (
+        <MiddleSchoolView
+          completedLessonIds={platformState.completedThcsLessons}
+          onCompleteLesson={handleCompleteThcsLesson}
+          onRecordMistake={handleRecordMistake}
         />
       )}
 
@@ -712,6 +1225,8 @@ function MainApp() {
           decks={decks}
           vocab={vocab}
           isAdmin={isAdmin}
+          srsMap={platformState.srsMap}
+          onRateSrs={handleRateSrs}
           onRefreshPublic={() => void refreshPublicCatalog(false)}
           onOpenImport={handleOpenImport}
           onToggleMastered={handleToggleMastered}
@@ -719,6 +1234,20 @@ function MainApp() {
           onMarkReviewed={handleMarkReviewed}
           onAddOrEditVocab={handleAddOrEditVocab}
           onDeleteVocab={handleDeleteVocab}
+        />
+      )}
+
+      {activeTab === 'kanji' && (
+        <KanjiMasterView
+          customKanji={platformState.customKanji}
+          masteredChars={platformState.kanjiMastered}
+          bookmarkedChars={platformState.kanjiBookmarks}
+          isAdmin={isAdmin}
+          onToggleMastered={handleToggleKanjiMastered}
+          onToggleBookmark={handleToggleKanjiBookmark}
+          onAddCustomKanji={handleAddCustomKanji}
+          onRecordMistake={handleRecordMistake}
+          onAwardXp={(dedupeKey, title, xp) => awardXp('practice', title, xp, dedupeKey)}
         />
       )}
 
@@ -744,10 +1273,29 @@ function MainApp() {
         />
       )}
 
+      {activeTab === 'jlpt' && (
+        <JlptExamView
+          customQuestions={platformState.customJlptQuestions}
+          history={platformState.jlptHistory}
+          defaultLevel={platformState.targetJlpt}
+          onSaveExam={handleSaveJlptExam}
+          onRecordMistake={handleRecordMistake}
+          onAwardXp={(dedupeKey, title, xp) => awardXp('quiz', title, xp, dedupeKey)}
+        />
+      )}
+
+      {activeTab === 'listening' && (
+        <ListeningStudioView
+          onAwardXp={(dedupeKey, title, xp) => awardXp('practice', title, xp, dedupeKey)}
+        />
+      )}
+
       {activeTab === 'grammar' && (
         <GrammarView
           grammar={grammar}
           isAdmin={isAdmin}
+          bookmarkedIds={platformState.grammarBookmarks}
+          onToggleBookmark={handleToggleGrammarBookmark}
           onRefreshPublic={() => void refreshPublicCatalog(false)}
           onOpenImport={handleOpenImport}
           onAwardGrammarXp={(dedupeKey, title, xp) => awardXp('practice', title, xp, dedupeKey)}
@@ -755,6 +1303,36 @@ function MainApp() {
       )}
 
       {activeTab === 'tutor' && <AiTutorView vocab={vocab} grammar={grammar} />}
+
+      {activeTab === 'culture' && <CultureCornerView />}
+
+      {activeTab === 'notebook' && (
+        <NotebookView
+          platformState={platformState}
+          onToggleMistakeResolved={handleToggleMistakeResolved}
+          onDeleteMistake={handleDeleteMistake}
+          onClearResolvedMistakes={handleClearResolvedMistakes}
+          onAddSchedule={handleAddSchedule}
+          onToggleSchedule={handleToggleSchedule}
+          onDeleteSchedule={handleDeleteSchedule}
+          onExportPlatformJson={handleExportPlatformJson}
+          onImportPlatformJson={handleImportPlatformJson}
+        />
+      )}
+
+      {activeTab === 'leaderboard' && (
+        <LeaderboardView
+          entries={leaderboard}
+          loading={leaderboardLoading}
+          user={user}
+          isAdmin={isAdmin}
+          onRefresh={() => void refreshLeaderboard(false)}
+          onOpenAuth={() => setAuthOpen(true)}
+          onAdminUpdateModeration={handleAdminUpdateLeaderboardModeration}
+          onAdminToggleHidden={handleAdminToggleLeaderboardHidden}
+          onAdminDelete={handleAdminDeleteLeaderboard}
+        />
+      )}
 
       {activeTab === 'achievements' && (
         <AchievementsView profile={profile} stats={stats} quizzes={quizzes} />
@@ -768,6 +1346,17 @@ function MainApp() {
           user={user}
           isAdmin={isAdmin}
           legacyPrivateCount={legacyPrivateCount}
+          themePreset={platformState.themePreset}
+          targetJlpt={platformState.targetJlpt}
+          customAvatarUrl={platformState.customAvatarUrl}
+          appearance={platformState.appearance}
+          onSelectThemePreset={handleSelectThemePreset}
+          onSelectTargetJlpt={handleSelectTargetJlpt}
+          onUpdateCustomAvatar={handleUpdateCustomAvatar}
+          onUpdateAppearance={handleUpdateAppearance}
+          onUploadWallpaper={handleUploadWallpaper}
+          onClearWallpaper={handleClearWallpaper}
+          onOpenMusicPanel={() => setMusicOpen(true)}
           onMigrateLegacy={() => void handleMigrateLegacy()}
           onUpdateProfile={handleUpdateProfile}
           onOpenAuth={() => setAuthOpen(true)}
@@ -777,6 +1366,16 @@ function MainApp() {
           onResetLocal={handleResetLocal}
         />
       )}
+
+      <MusicPlayerWidget
+        open={musicOpen}
+        onClose={() => setMusicOpen(false)}
+        volume={platformState.musicVolume}
+        loop={platformState.musicLoop}
+        onChangeVolume={(vol) => setPlatformState((prev) => ({ ...prev, musicVolume: vol }))}
+        onToggleLoop={() => setPlatformState((prev) => ({ ...prev, musicLoop: !prev.musicLoop }))}
+        onPlayingChange={setMusicPlaying}
+      />
 
       {isAdmin && (
         <ExcelImportModal
