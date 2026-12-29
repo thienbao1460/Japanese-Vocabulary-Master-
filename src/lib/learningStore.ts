@@ -1,6 +1,26 @@
 import { PlatformLocalState } from '../types';
 
 const PLATFORM_KEY = 'jvm_platform_state_v1';
+const PLATFORM_UPDATED_AT_KEY = 'jvm_platform_updated_at_v1';
+
+export function loadPlatformUpdatedAt(): number {
+  try {
+    const raw = localStorage.getItem(PLATFORM_UPDATED_AT_KEY);
+    if (!raw) return 0;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function savePlatformUpdatedAt(ts: number): void {
+  try {
+    localStorage.setItem(PLATFORM_UPDATED_AT_KEY, String(Math.max(0, Math.floor(ts))));
+  } catch {
+    // ignore
+  }
+}
 
 export const DEFAULT_APPEARANCE = {
   customBgColor: null,

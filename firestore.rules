@@ -174,6 +174,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserSettings(data, userId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0 && data.clientUpdatedAt <= 9999999999999
+        && data.stateJson is string && data.stateJson.size() >= 2 && data.stateJson.size() <= 450000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Public Read / Admin-Write Shared Excel Catalog (Zero PII)
     // =========================================================================
@@ -303,6 +312,24 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'updatedAt']);
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'schemaVersion', 'clientUpdatedAt', 'stateJson', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'schemaVersion', 'clientUpdatedAt', 'stateJson', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'clientUpdatedAt', 'stateJson', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(settingId);
       }
 
       match /decks/{deckId} {

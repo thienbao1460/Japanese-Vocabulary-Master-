@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { Unsubscribe } from 'firebase/firestore';
 import {
   ActivityEvent,
   AppTab,
@@ -27,9 +28,11 @@ import {
 import {
   ADMIN_EMAIL,
   auth,
+  consumeGoogleRedirectResult,
   firebaseEnabled,
-  googleProvider,
+  formatFirebaseAuthError,
   isAdminUser,
+  signInWithGoogleSmart,
   testConnection,
 } from './lib/firebase';
 import {
@@ -52,18 +55,44 @@ import {
   publishVocabBatchToPublic,
   saveActivityCloud,
   saveLocalWorkspace,
+  savePlatformSettingsCloud,
   saveQuizResultCloud,
   saveUserProgressCloud,
+  subscribeUserActivity,
+  subscribeUserPlatformSettings,
+  subscribeUserProfile,
+  subscribeUserProgress,
+  subscribeUserQuizzes,
   syncMyLeaderboardEntry,
   syncProfileToCloud,
   updatePublicVocabCloud,
 } from './lib/storage';
 import {
+  countSyncTasksForUser,
+  enqueueSyncTask,
+  loadSyncQueue,
+  mergeActivities,
+  mergePlatformStates,
+  mergeProfiles,
+  mergeProgressMaps,
+  mergeQuizzes,
+  removeSyncTask,
+  serializePlatformForCloud,
+  SyncQueueTask,
+  SyncStatus,
+} from './lib/syncEngine';
+import {
   computeUpdatedStreak,
   computeUserStats,
   getDateKey,
 } from './lib/gamification';
-import { createDefaultPlatformState, loadPlatformState, savePlatformState } from './lib/learningStore';
+import {
+  createDefaultPlatformState,
+  loadPlatformState,
+  loadPlatformUpdatedAt,
+  savePlatformState,
+  savePlatformUpdatedAt,
+} from './lib/learningStore';
 import { computeNextSrs, SrsRating } from './lib/srs';
 import { applyDeckGrade } from './lib/deckGrade';
 import { playSfx } from './lib/sfx';
@@ -133,13 +162,32 @@ function MainApp() {
   const wallpaperUrlRef = useRef<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'success' | 'error' } | null>(null);
 
-  // Firebase Auth state
+  // Firebase Auth & Sync state
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [syncError, setSyncError] = useState('');
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+
   const hydratedUidRef = useRef<string | null>(null);
+  const hasHydratedCloudRef = useRef(false);
+  const applyingRemotePlatformRef = useRef(false);
+  const lastRemotePlatformJsonRef = useRef<string>('');
+  const platformClientUpdatedAtRef = useRef<number>(loadPlatformUpdatedAt());
+  const isFlushingQueueRef = useRef(false);
+  const snapshotUnsubsRef = useRef<Unsubscribe[]>([]);
+
   const awardedKeysRef = useRef<Set<string>>(new Set(initialLocal.awardedKeys));
+  const profileRef = useRef<UserProfile>(profile);
+  const progressMapRef = useRef<Record<string, VocabProgress>>(progressMap);
+  const quizzesRef = useRef<QuizResult[]>(quizzes);
+  const activitiesRef = useRef<ActivityEvent[]>(activities);
+  const platformStateRef = useRef<PlatformLocalState>(platformState);
+  const rawVocabRef = useRef<VocabItem[]>(rawVocab);
+  const grammarRef = useRef<GrammarSection[]>(grammar);
 
   const isAdmin = useMemo(() => isAdminUser(user), [user]);
 
@@ -152,6 +200,153 @@ function MainApp() {
   useEffect(() => {
     awardedKeysRef.current = new Set(awardedKeys);
   }, [awardedKeys]);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+  useEffect(() => {
+    progressMapRef.current = progressMap;
+  }, [progressMap]);
+  useEffect(() => {
+    quizzesRef.current = quizzes;
+  }, [quizzes]);
+  useEffect(() => {
+    activitiesRef.current = activities;
+  }, [activities]);
+  useEffect(() => {
+    platformStateRef.current = platformState;
+  }, [platformState]);
+  useEffect(() => {
+    rawVocabRef.current = rawVocab;
+  }, [rawVocab]);
+  useEffect(() => {
+    grammarRef.current = grammar;
+  }, [grammar]);
+
+  const cleanupRealtimeListeners = useCallback(() => {
+    snapshotUnsubsRef.current.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+    snapshotUnsubsRef.current = [];
+  }, []);
+
+  const classifySyncFailure = useCallback((err: unknown): { offline: boolean; message: string } => {
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const raw = err instanceof Error ? err.message : String(err);
+    if (isOffline || raw.toLowerCase().includes('offline') || raw.includes('network')) {
+      return { offline: true, message: 'Mất kết nối mạng — dữ liệu đã lưu cục bộ.' };
+    }
+    if (raw.includes('Quota exceeded')) {
+      return { offline: false, message: 'Đã chạm giới hạn lượt ghi Firestore trong ngày.' };
+    }
+    if (raw.includes('permission') || raw.includes('PERMISSION_DENIED')) {
+      return { offline: false, message: 'Tài khoản chưa đủ quyền hoặc phiên đăng nhập đã hết hạn.' };
+    }
+    return { offline: false, message: 'Chưa gửi được lên máy chủ, sẽ tự động thử lại.' };
+  }, []);
+
+  const enqueueAndMarkFailure = useCallback(
+    (task: SyncQueueTask, err: unknown) => {
+      const nextQueue = enqueueSyncTask(task);
+      const count = nextQueue.filter((t) => t.ownerId === task.ownerId).length;
+      setPendingSyncCount(count);
+      const info = classifySyncFailure(err);
+      setSyncError(info.message);
+      setSyncStatus(info.offline ? 'offline' : 'error');
+    },
+    [classifySyncFailure]
+  );
+
+  const runCloudWrite = useCallback(
+    async (
+      uid: string,
+      task: SyncQueueTask,
+      action: () => Promise<unknown>
+    ): Promise<boolean> => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        enqueueAndMarkFailure(task, new Error('client is offline'));
+        return false;
+      }
+      setSyncStatus('syncing');
+      try {
+        await action();
+        setSyncError('');
+        setLastSyncedAt(Date.now());
+        setPendingSyncCount(countSyncTasksForUser(uid));
+        setSyncStatus('synced');
+        return true;
+      } catch (err) {
+        console.warn(`Cloud sync deferred (${task.kind}):`, err);
+        enqueueAndMarkFailure(task, err);
+        return false;
+      }
+    },
+    [enqueueAndMarkFailure]
+  );
+
+  const flushSyncQueue = useCallback(
+    async (uid: string): Promise<void> => {
+      if (!firebaseEnabled || !uid || isFlushingQueueRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus('offline');
+        setPendingSyncCount(countSyncTasksForUser(uid));
+        return;
+      }
+      const userTasks = loadSyncQueue().filter((t) => t.ownerId === uid);
+      if (userTasks.length === 0) {
+        setPendingSyncCount(0);
+        return;
+      }
+      isFlushingQueueRef.current = true;
+      setSyncStatus('syncing');
+      let anyFailed = false;
+      let lastErr: unknown = null;
+      try {
+        for (const task of userTasks) {
+          try {
+            if (task.kind === 'profile') {
+              await syncProfileToCloud(uid, task.payload);
+            } else if (task.kind === 'progress') {
+              await saveUserProgressCloud(uid, task.payload);
+            } else if (task.kind === 'quiz') {
+              await saveQuizResultCloud(uid, task.payload);
+            } else if (task.kind === 'activity') {
+              await saveActivityCloud(uid, task.payload);
+            } else if (task.kind === 'platform') {
+              await savePlatformSettingsCloud(
+                uid,
+                task.payload.stateJson,
+                task.payload.clientUpdatedAt
+              );
+              lastRemotePlatformJsonRef.current = task.payload.stateJson;
+            }
+            removeSyncTask(task.id);
+          } catch (err) {
+            anyFailed = true;
+            lastErr = err;
+            console.warn(`Retry failed (${task.kind}):`, err);
+          }
+        }
+        const remaining = countSyncTasksForUser(uid);
+        setPendingSyncCount(remaining);
+        if (!anyFailed && remaining === 0) {
+          setSyncError('');
+          setLastSyncedAt(Date.now());
+          setSyncStatus('synced');
+        } else if (anyFailed) {
+          const info = classifySyncFailure(lastErr);
+          setSyncError(info.message);
+          setSyncStatus(info.offline ? 'offline' : 'error');
+        }
+      } finally {
+        isFlushingQueueRef.current = false;
+      }
+    },
+    [classifySyncFailure]
+  );
 
   const showToast = useCallback((text: string, tone: 'info' | 'success' | 'error' = 'info') => {
     setToast({ text, tone });
@@ -222,8 +417,18 @@ function MainApp() {
   }, [profile.theme, platformState.themePreset]);
 
   // Persist platform learning state locally
+  const hasMountedPlatformSaveRef = useRef(false);
   useEffect(() => {
     savePlatformState(platformState);
+    if (!hasMountedPlatformSaveRef.current) {
+      hasMountedPlatformSaveRef.current = true;
+      return;
+    }
+    if (!applyingRemotePlatformRef.current) {
+      const ts = Date.now();
+      platformClientUpdatedAtRef.current = ts;
+      savePlatformUpdatedAt(ts);
+    }
   }, [platformState]);
 
   // Hydrate custom uploaded wallpaper blob from IndexedDB
@@ -307,112 +512,485 @@ function MainApp() {
     void refreshLeaderboard(true);
   }, [refreshPublicCatalog, refreshLeaderboard]);
 
-  // Firebase Auth listener for personal progress sync + admin privileges
+  // Handle mobile/tablet Google Sign-In redirect result on startup
+  useEffect(() => {
+    if (!firebaseEnabled) return;
+    let active = true;
+    void consumeGoogleRedirectResult().then(({ user: redirectUser, error }) => {
+      if (!active) return;
+      if (error) {
+        const msg = formatFirebaseAuthError(error);
+        setAuthError(msg);
+        setAuthOpen(true);
+        showToast(msg, 'error');
+      } else if (redirectUser) {
+        showToast('Đăng nhập Google thành công! Đang đồng bộ dữ liệu...', 'success');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Online / offline detection + auto-flush queued sync writes
+  useEffect(() => {
+    const handleOnline = () => {
+      if (user && hasHydratedCloudRef.current) {
+        void flushSyncQueue(user.uid);
+      }
+    };
+    const handleOffline = () => {
+      if (user) {
+        setSyncStatus('offline');
+        setSyncError('Đang ngoại tuyến — thay đổi sẽ tự đồng bộ khi có mạng.');
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [user, flushSyncQueue]);
+
+  // Periodic retry backoff while there are pending offline writes
+  useEffect(() => {
+    if (!user || pendingSyncCount === 0 || !hasHydratedCloudRef.current) return;
+    const timer = window.setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        void flushSyncQueue(user.uid);
+      }
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [user, pendingSyncCount, flushSyncQueue]);
+
+  // Reusable full cloud hydration + conflict-safe merge + push local diffs
+  const hydrateAndMergeUserData = useCallback(
+    async (targetUser: User, showSuccessToast = true) => {
+      setSyncing(true);
+      setSyncStatus('loading');
+      setSyncError('');
+      try {
+        const [cloudUser, publicCatalog] = await Promise.all([
+          loadUserCloudData(targetUser.uid),
+          loadPublicCatalog(),
+        ]);
+
+        setDecks(publicCatalog.decks);
+        setRawVocab(publicCatalog.vocab);
+        setGrammar(publicCatalog.grammar);
+
+        const localProfile = profileRef.current;
+        const localProgress = progressMapRef.current;
+        const localQuizzes = quizzesRef.current;
+        const localActivities = activitiesRef.current;
+        const localPlatform = platformStateRef.current;
+
+        // 1. Merge Profile (never lose XP, streak, custom name, or newer settings)
+        let mergedProfile: UserProfile;
+        let shouldPushProfile = false;
+        if (cloudUser?.profile) {
+          mergedProfile = mergeProfiles(localProfile, cloudUser.profile);
+          shouldPushProfile =
+            mergedProfile.xp !== cloudUser.profile.xp ||
+            mergedProfile.streakDays !== cloudUser.profile.streakDays ||
+            mergedProfile.longestStreak !== cloudUser.profile.longestStreak ||
+            mergedProfile.displayName !== cloudUser.profile.displayName ||
+            mergedProfile.avatarUrl !== cloudUser.profile.avatarUrl ||
+            mergedProfile.lastStudyDate !== cloudUser.profile.lastStudyDate;
+        } else {
+          mergedProfile = {
+            ...localProfile,
+            displayName:
+              localProfile.displayName === 'Học viên tiếng Nhật' && targetUser.displayName
+                ? targetUser.displayName
+                : localProfile.displayName,
+            avatarUrl:
+              (!localProfile.avatarUrl || localProfile.avatarUrl.includes('avatar_learner_default')) &&
+              targetUser.photoURL
+                ? targetUser.photoURL
+                : localProfile.avatarUrl,
+            updatedAt: localProfile.updatedAt || Date.now(),
+          };
+          shouldPushProfile = true;
+        }
+        setProfile(mergedProfile);
+        profileRef.current = mergedProfile;
+
+        // 2. Merge Vocab Progress (newer updatedAt wins flags; Math.max for counts)
+        const remoteProgress = cloudUser?.progressMap ?? {};
+        const { merged: mergedProgress, localOnlyOrNewer: progressToPush } = mergeProgressMaps(
+          localProgress,
+          remoteProgress
+        );
+        setProgressMap(mergedProgress);
+        progressMapRef.current = mergedProgress;
+
+        // 3. Merge Quizzes (union by id)
+        const remoteQuizzes = cloudUser?.quizzes ?? [];
+        const { merged: mergedQuizzes, localOnly: quizzesToPush } = mergeQuizzes(
+          localQuizzes,
+          remoteQuizzes
+        );
+        setQuizzes(mergedQuizzes);
+        quizzesRef.current = mergedQuizzes;
+
+        // 4. Merge Activities & Awarded Keys (union by dedupeKey)
+        const remoteActivities = cloudUser?.activities ?? [];
+        const { merged: mergedActivities, localOnly: activitiesToPush } = mergeActivities(
+          localActivities,
+          remoteActivities
+        );
+        setActivities(mergedActivities);
+        activitiesRef.current = mergedActivities;
+        const mergedKeys = Array.from(
+          new Set([
+            ...mergedActivities.map((a) => a.dedupeKey || a.id),
+            ...(cloudUser?.awardedKeys ?? []),
+          ])
+        ).slice(-500);
+        setAwardedKeys(mergedKeys);
+        awardedKeysRef.current = new Set(mergedKeys);
+
+        // 5. Merge Platform State (Kanji, Kana, THCS lessons & exercises, SRS, settings, etc.)
+        const remoteSettings = cloudUser?.platformSettings ?? null;
+        let mergedPlatform = localPlatform;
+        if (remoteSettings?.state) {
+          mergedPlatform = mergePlatformStates(
+            localPlatform,
+            remoteSettings.state,
+            platformClientUpdatedAtRef.current,
+            remoteSettings.clientUpdatedAt
+          );
+          applyingRemotePlatformRef.current = true;
+          setPlatformState(mergedPlatform);
+          platformStateRef.current = mergedPlatform;
+          const nextTs = Math.max(
+            platformClientUpdatedAtRef.current,
+            remoteSettings.clientUpdatedAt
+          );
+          platformClientUpdatedAtRef.current = nextTs;
+          savePlatformUpdatedAt(nextTs);
+          lastRemotePlatformJsonRef.current = remoteSettings.stateJson;
+        }
+        const mergedPlatformJson = serializePlatformForCloud(mergedPlatform);
+        const shouldPushPlatform =
+          !remoteSettings || mergedPlatformJson !== remoteSettings.stateJson;
+
+        // Push only genuine local diffs (skip no-op writes)
+        const writePromises: Promise<unknown>[] = [];
+        if (shouldPushProfile) {
+          writePromises.push(
+            runCloudWrite(
+              targetUser.uid,
+              {
+                id: `profile_${Date.now()}`,
+                kind: 'profile',
+                ownerId: targetUser.uid,
+                payload: mergedProfile,
+                createdAt: Date.now(),
+              },
+              () => syncProfileToCloud(targetUser.uid, mergedProfile)
+            )
+          );
+        }
+        if (shouldPushPlatform) {
+          const ts = Date.now();
+          platformClientUpdatedAtRef.current = ts;
+          savePlatformUpdatedAt(ts);
+          writePromises.push(
+            runCloudWrite(
+              targetUser.uid,
+              {
+                id: `platform_${ts}`,
+                kind: 'platform',
+                ownerId: targetUser.uid,
+                payload: { clientUpdatedAt: ts, stateJson: mergedPlatformJson },
+                createdAt: ts,
+              },
+              async () => {
+                await savePlatformSettingsCloud(targetUser.uid, mergedPlatformJson, ts);
+                lastRemotePlatformJsonRef.current = mergedPlatformJson;
+              }
+            )
+          );
+        }
+        for (const prog of progressToPush.slice(0, 60)) {
+          writePromises.push(
+            runCloudWrite(
+              targetUser.uid,
+              {
+                id: `prog_${prog.vocabId}`,
+                kind: 'progress',
+                ownerId: targetUser.uid,
+                payload: prog,
+                createdAt: Date.now(),
+              },
+              () => saveUserProgressCloud(targetUser.uid, prog)
+            )
+          );
+        }
+        for (const quiz of quizzesToPush.slice(0, 30)) {
+          writePromises.push(
+            runCloudWrite(
+              targetUser.uid,
+              {
+                id: `quiz_${quiz.id}`,
+                kind: 'quiz',
+                ownerId: targetUser.uid,
+                payload: quiz,
+                createdAt: Date.now(),
+              },
+              () => saveQuizResultCloud(targetUser.uid, quiz)
+            )
+          );
+        }
+        for (const act of activitiesToPush.slice(0, 40)) {
+          writePromises.push(
+            runCloudWrite(
+              targetUser.uid,
+              {
+                id: `act_${act.dedupeKey || act.id}`,
+                kind: 'activity',
+                ownerId: targetUser.uid,
+                payload: act,
+                createdAt: Date.now(),
+              },
+              () => saveActivityCloud(targetUser.uid, act)
+            )
+          );
+        }
+
+        if (writePromises.length > 0) {
+          await Promise.allSettled(writePromises);
+        }
+        hasHydratedCloudRef.current = true;
+        await flushSyncQueue(targetUser.uid);
+
+        // Auto-register / update learner on the online leaderboard
+        const effectiveMastered = Object.values(mergedProgress).filter((p) => p.isMastered).length;
+        await syncMyLeaderboardEntry(targetUser.uid, {
+          displayName: mergedProfile.displayName || targetUser.displayName || 'Học viên',
+          avatarUrl: targetUser.photoURL || mergedProfile.avatarUrl || '',
+          xp: mergedProfile.xp,
+          level: computeUserStats(
+            mergedProfile,
+            publicCatalog.vocab.map((v) => ({
+              ...v,
+              isMastered: Boolean(mergedProgress[v.id]?.isMastered),
+            })),
+            publicCatalog.grammar,
+            mergedQuizzes,
+            mergedActivities
+          ).level,
+          streakDays: mergedProfile.streakDays,
+          masteredCount: effectiveMastered,
+          grade: mergedPlatform.memberGrade,
+        }).catch((e) => console.error('Leaderboard auto-sync error:', e));
+        await refreshLeaderboard(true);
+
+        const remaining = countSyncTasksForUser(targetUser.uid);
+        setPendingSyncCount(remaining);
+        if (remaining === 0) {
+          setSyncStatus('synced');
+          setLastSyncedAt(Date.now());
+          setSyncError('');
+        }
+
+        // If verified admin, check for old private decks to migrate
+        if (isAdminUser(targetUser)) {
+          const legacy = await loadLegacyPrivateCatalog(targetUser.uid);
+          const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
+          const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
+          if (unmigratedDecks.length > 0) {
+            const keepIds = new Set(unmigratedDecks.map((d) => d.id));
+            setLegacyCatalog({
+              decks: unmigratedDecks,
+              vocab: legacy.vocab.filter((v) => keepIds.has(v.deckId)),
+              grammar: legacy.grammar.filter((g) => keepIds.has(g.deckId)),
+            });
+          } else {
+            setLegacyCatalog(null);
+          }
+          if (showSuccessToast) {
+            showToast('Đăng nhập thành công với quyền Quản trị viên (Admin).', 'success');
+          }
+        } else {
+          setLegacyCatalog(null);
+          if (showSuccessToast) {
+            showToast('Đã đồng bộ đầy đủ dữ liệu học tập từ đám mây.', 'success');
+          }
+        }
+      } catch (err) {
+        console.error('Cloud hydration error:', err);
+        const info = classifySyncFailure(err);
+        setSyncError(info.message);
+        setSyncStatus(info.offline ? 'offline' : 'error');
+        showToast('Chưa thể đồng bộ đám mây; đang dùng dữ liệu cục bộ.', 'error');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [classifySyncFailure, flushSyncQueue, refreshLeaderboard, runCloudWrite, showToast]
+  );
+
+  // Attach read-only real-time onSnapshot listeners (NEVER write back inside snapshot callbacks)
+  const attachRealtimeListeners = useCallback(
+    (uid: string) => {
+      cleanupRealtimeListeners();
+      const onSnapErr = (err: unknown) => {
+        const info = classifySyncFailure(err);
+        setSyncError(info.message);
+        setSyncStatus(info.offline ? 'offline' : 'error');
+      };
+
+      const unsubProfile = subscribeUserProfile(
+        uid,
+        (remoteProfile) => {
+          if (!remoteProfile || !hasHydratedCloudRef.current) return;
+          setProfile((prev) => mergeProfiles(prev, remoteProfile));
+          setLastSyncedAt(Date.now());
+          if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
+        },
+        onSnapErr
+      );
+
+      const unsubPlatform = subscribeUserPlatformSettings(
+        uid,
+        (remoteSettings) => {
+          if (!remoteSettings?.state || !hasHydratedCloudRef.current) return;
+          if (remoteSettings.stateJson === lastRemotePlatformJsonRef.current) return;
+          const prevLocalTs = platformClientUpdatedAtRef.current;
+          applyingRemotePlatformRef.current = true;
+          lastRemotePlatformJsonRef.current = remoteSettings.stateJson;
+          const nextTs = Math.max(prevLocalTs, remoteSettings.clientUpdatedAt);
+          platformClientUpdatedAtRef.current = nextTs;
+          savePlatformUpdatedAt(nextTs);
+          setPlatformState((prev) =>
+            mergePlatformStates(
+              prev,
+              remoteSettings.state!,
+              prevLocalTs,
+              remoteSettings.clientUpdatedAt
+            )
+          );
+          setLastSyncedAt(Date.now());
+          if (countSyncTasksForUser(uid) === 0) setSyncStatus('synced');
+        },
+        onSnapErr
+      );
+
+      const unsubProgress = subscribeUserProgress(
+        uid,
+        (remoteProgress) => {
+          if (!hasHydratedCloudRef.current) return;
+          setProgressMap((prev) => mergeProgressMaps(prev, remoteProgress).merged);
+        },
+        onSnapErr
+      );
+
+      const unsubQuizzes = subscribeUserQuizzes(
+        uid,
+        (remoteQuizzes) => {
+          if (!hasHydratedCloudRef.current) return;
+          setQuizzes((prev) => mergeQuizzes(prev, remoteQuizzes).merged);
+        },
+        onSnapErr
+      );
+
+      const unsubActivity = subscribeUserActivity(
+        uid,
+        (remoteActivities) => {
+          if (!hasHydratedCloudRef.current) return;
+          setActivities((prev) => mergeActivities(prev, remoteActivities).merged);
+        },
+        onSnapErr
+      );
+
+      snapshotUnsubsRef.current = [
+        unsubProfile,
+        unsubPlatform,
+        unsubProgress,
+        unsubQuizzes,
+        unsubActivity,
+      ];
+    },
+    [classifySyncFailure, cleanupRealtimeListeners]
+  );
+
+  // Firebase Auth listener for personal progress sync + real-time listeners + admin privileges
   useEffect(() => {
     if (!firebaseEnabled || !auth) return;
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser && hydratedUidRef.current !== nextUser.uid) {
         hydratedUidRef.current = nextUser.uid;
-        setSyncing(true);
-        try {
-          const [cloudUser, publicCatalog] = await Promise.all([
-            loadUserCloudData(nextUser.uid),
-            loadPublicCatalog(),
-          ]);
-
-          setDecks(publicCatalog.decks);
-          setRawVocab(publicCatalog.vocab);
-          setGrammar(publicCatalog.grammar);
-
-          if (cloudUser) {
-            if (cloudUser.profile) setProfile(cloudUser.profile);
-            if (Object.keys(cloudUser.progressMap).length > 0) {
-              setProgressMap((prev) => ({ ...prev, ...cloudUser.progressMap }));
-            }
-            if (cloudUser.quizzes.length > 0) setQuizzes(cloudUser.quizzes);
-            if (cloudUser.activities.length > 0) setActivities(cloudUser.activities);
-            if (cloudUser.awardedKeys.length > 0) setAwardedKeys(cloudUser.awardedKeys);
-          } else {
-            const mergedProfile: UserProfile = {
-              ...profile,
-              displayName:
-                profile.displayName === 'Học viên tiếng Nhật' && nextUser.displayName
-                  ? nextUser.displayName
-                  : profile.displayName,
-            };
-            setProfile(mergedProfile);
-            await syncProfileToCloud(nextUser.uid, mergedProfile);
-          }
-
-          const effectiveProf: UserProfile = cloudUser?.profile ?? {
-            ...profile,
-            displayName:
-              profile.displayName === 'Học viên tiếng Nhật' && nextUser.displayName
-                ? nextUser.displayName
-                : profile.displayName,
-          };
-          const effectiveMastered = Object.values({
-            ...progressMap,
-            ...(cloudUser?.progressMap ?? {}),
-          }).filter((p) => p.isMastered).length;
-          // Auto-register / update this learner on the online leaderboard immediately on sign-in
-          await syncMyLeaderboardEntry(nextUser.uid, {
-            displayName: effectiveProf.displayName || nextUser.displayName || 'Học viên',
-            avatarUrl: nextUser.photoURL || effectiveProf.avatarUrl || '',
-            xp: effectiveProf.xp,
-            level: computeUserStats(
-              effectiveProf,
-              rawVocab.map((v) => ({
-                ...v,
-                isMastered: Boolean(
-                  cloudUser?.progressMap[v.id]?.isMastered ?? progressMap[v.id]?.isMastered
-                ),
-              })),
-              grammar,
-              cloudUser?.quizzes ?? quizzes,
-              cloudUser?.activities ?? activities
-            ).level,
-            streakDays: effectiveProf.streakDays,
-            masteredCount: effectiveMastered,
-            grade: platformState.memberGrade,
-          }).catch((e) => console.error('Leaderboard auto-sync error:', e));
-          await refreshLeaderboard(true);
-
-          // If signed-in user is verified admin, check for old private decks to migrate
-          if (isAdminUser(nextUser)) {
-            const legacy = await loadLegacyPrivateCatalog(nextUser.uid);
-            const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
-            const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
-            if (unmigratedDecks.length > 0) {
-              const keepIds = new Set(unmigratedDecks.map((d) => d.id));
-              setLegacyCatalog({
-                decks: unmigratedDecks,
-                vocab: legacy.vocab.filter((v) => keepIds.has(v.deckId)),
-                grammar: legacy.grammar.filter((g) => keepIds.has(g.deckId)),
-              });
-            } else {
-              setLegacyCatalog(null);
-            }
-            showToast('Đăng nhập thành công với quyền Quản trị viên (Admin).', 'success');
-          } else {
-            setLegacyCatalog(null);
-            showToast('Đã đồng bộ tiến độ học cá nhân.', 'success');
-          }
-        } catch (err) {
-          console.error('Cloud hydration error:', err);
-          showToast('Chưa thể đồng bộ đám mây; đang dùng dữ liệu cục bộ.', 'error');
-        } finally {
-          setSyncing(false);
+        hasHydratedCloudRef.current = false;
+        setPendingSyncCount(countSyncTasksForUser(nextUser.uid));
+        await hydrateAndMergeUserData(nextUser, true);
+        if (hydratedUidRef.current === nextUser.uid) {
+          attachRealtimeListeners(nextUser.uid);
         }
       } else if (!nextUser) {
+        cleanupRealtimeListeners();
         hydratedUidRef.current = null;
+        hasHydratedCloudRef.current = false;
+        lastRemotePlatformJsonRef.current = '';
         setLegacyCatalog(null);
+        setSyncStatus('idle');
+        setSyncError('');
+        setPendingSyncCount(0);
       }
     });
-    return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      unsub();
+      cleanupRealtimeListeners();
+    };
+  }, [attachRealtimeListeners, cleanupRealtimeListeners, hydrateAndMergeUserData]);
+
+  // Debounced auto-save for platformState (Kanji, Kana, THCS lessons & exercises, SRS, settings)
+  useEffect(() => {
+    if (!firebaseEnabled || !user || !hasHydratedCloudRef.current || hydratedUidRef.current !== user.uid) {
+      return;
+    }
+    if (applyingRemotePlatformRef.current) {
+      applyingRemotePlatformRef.current = false;
+      return;
+    }
+    const serialized = serializePlatformForCloud(platformState);
+    if (serialized === lastRemotePlatformJsonRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const latestSerialized = serializePlatformForCloud(platformStateRef.current);
+      if (latestSerialized === lastRemotePlatformJsonRef.current) return;
+      const ts = Date.now();
+      platformClientUpdatedAtRef.current = ts;
+      savePlatformUpdatedAt(ts);
+      void runCloudWrite(
+        user.uid,
+        {
+          id: `platform_${ts}`,
+          kind: 'platform',
+          ownerId: user.uid,
+          payload: { clientUpdatedAt: ts, stateJson: latestSerialized },
+          createdAt: ts,
+        },
+        async () => {
+          await savePlatformSettingsCloud(user.uid, latestSerialized, ts);
+          lastRemotePlatformJsonRef.current = latestSerialized;
+        }
+      );
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [platformState, user, runCloudWrite]);
+
+  const handleManualSync = useCallback(async () => {
+    if (!user) return;
+    await flushSyncQueue(user.uid);
+    await hydrateAndMergeUserData(user, false);
+    showToast('Đã đồng bộ thủ công thành công!', 'success');
+  }, [user, flushSyncQueue, hydrateAndMergeUserData, showToast]);
 
   const stats = useMemo(
     () => computeUserStats(profile, vocab, grammar, quizzes, activities),
@@ -511,11 +1089,19 @@ function MainApp() {
       });
 
       if (user) {
-        void saveActivityCloud(user.uid, act).catch((e) => console.error(e));
-        void syncProfileToCloud(user.uid, nextProf).catch((e) => console.error(e));
+        void runCloudWrite(
+          user.uid,
+          { id: `act_${act.dedupeKey}`, kind: 'activity', ownerId: user.uid, payload: act, createdAt: Date.now() },
+          () => saveActivityCloud(user.uid, act)
+        );
+        void runCloudWrite(
+          user.uid,
+          { id: `profile_${Date.now()}`, kind: 'profile', ownerId: user.uid, payload: nextProf, createdAt: Date.now() },
+          () => syncProfileToCloud(user.uid, nextProf)
+        );
       }
     },
-    [profile, user]
+    [profile, user, runCloudWrite]
   );
 
   const requireAdmin = useCallback((): boolean => {
@@ -573,41 +1159,38 @@ function MainApp() {
       updatedAt: Date.now(),
     };
     setProfile(next);
-    if (user) void syncProfileToCloud(user.uid, next).catch((e) => console.error(e));
+    if (user) {
+      void runCloudWrite(
+        user.uid,
+        { id: `profile_${Date.now()}`, kind: 'profile', ownerId: user.uid, payload: next, createdAt: Date.now() },
+        () => syncProfileToCloud(user.uid, next)
+      );
+    }
   };
 
   const handleUpdateProfile = (partial: Partial<UserProfile>) => {
     const next: UserProfile = { ...profile, ...partial, updatedAt: Date.now() };
     setProfile(next);
-    if (user) void syncProfileToCloud(user.uid, next).catch((e) => console.error(e));
+    if (user) {
+      void runCloudWrite(
+        user.uid,
+        { id: `profile_${Date.now()}`, kind: 'profile', ownerId: user.uid, payload: next, createdAt: Date.now() },
+        () => syncProfileToCloud(user.uid, next)
+      );
+    }
   };
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (preferredMethod: 'auto' | 'popup' | 'redirect' = 'auto') => {
     if (!auth) return;
     setAuthError('');
     setAuthLoading(true);
     try {
-      googleProvider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(auth, googleProvider);
-      setAuthOpen(false);
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      let msg = 'Đăng nhập Google không thành công. Vui lòng thử lại.';
-      if (code === 'auth/unauthorized-domain') {
-        msg = `Tên miền "${host}" chưa được cấp phép trong Firebase Authentication (Authorized domains). Quản trị viên cần thêm tên miền này trong Firebase Console.`;
-      } else if (code === 'auth/popup-blocked') {
-        msg = 'Trình duyệt đã chặn cửa sổ đăng nhập Google. Vui lòng cho phép popup hoặc mở bằng Chrome/Safari thay vì trình duyệt trong Zalo/Facebook.';
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        msg = 'Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.';
-      } else if (code === 'auth/network-request-failed') {
-        msg = 'Lỗi kết nối mạng khi đăng nhập Google. Vui lòng kiểm tra Wi-Fi/4G và thử lại.';
-      } else if (code === 'auth/operation-not-allowed') {
-        msg = 'Đăng nhập Google chưa được bật trong cấu hình Firebase.';
-      } else if (err instanceof Error && err.message) {
-        msg = `${err.message}${code ? ` (${code})` : ''}`;
+      const outcome = await signInWithGoogleSmart(preferredMethod);
+      if (outcome === 'signed_in') {
+        setAuthOpen(false);
       }
-      setAuthError(msg);
+    } catch (err) {
+      setAuthError(formatFirebaseAuthError(err));
     } finally {
       setAuthLoading(false);
     }
@@ -706,7 +1289,11 @@ function MainApp() {
     const nextProg = updater(existingProg);
     setProgressMap((prev) => ({ ...prev, [vocabId]: nextProg }));
     if (user) {
-      void saveUserProgressCloud(user.uid, nextProg).catch((e) => console.error(e));
+      void runCloudWrite(
+        user.uid,
+        { id: `prog_${vocabId}`, kind: 'progress', ownerId: user.uid, payload: nextProg, createdAt: Date.now() },
+        () => saveUserProgressCloud(user.uid, nextProg)
+      );
     }
   };
 
@@ -915,7 +1502,11 @@ function MainApp() {
     playSfx(result.score >= 60 ? 'success' : 'click', platformState.soundMuted);
     awardXp('quiz', `${result.title} (${result.score}/100)`, xpReward, `quiz_${result.id}`);
     if (user) {
-      await saveQuizResultCloud(user.uid, result).catch((e) => console.error(e));
+      await runCloudWrite(
+        user.uid,
+        { id: `quiz_${result.id}`, kind: 'quiz', ownerId: user.uid, payload: result, createdAt: Date.now() },
+        () => saveQuizResultCloud(user.uid, result)
+      );
     }
   };
 
@@ -1514,7 +2105,7 @@ function MainApp() {
       onRefreshPublic={() => void refreshPublicCatalog(false)}
       isAdmin={isAdmin}
       user={user}
-      syncing={syncing}
+      syncing={syncing || syncStatus === 'loading' || syncStatus === 'syncing'}
     >
       {activeTab === 'dashboard' && (
         <DashboardView
@@ -1809,8 +2400,13 @@ function MainApp() {
         firebaseEnabled={firebaseEnabled}
         loading={authLoading}
         error={authError}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        pendingSyncCount={pendingSyncCount}
+        syncError={syncError}
+        onManualSync={() => void handleManualSync()}
         onClose={() => setAuthOpen(false)}
-        onSignIn={() => void handleSignIn()}
+        onSignIn={(method) => void handleSignIn(method)}
         onSignOut={() => void handleSignOut()}
       />
 

@@ -5,9 +5,11 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query as fsQuery,
   serverTimestamp,
   setDoc,
+  Unsubscribe,
   updateDoc,
   where,
   writeBatch,
@@ -16,6 +18,7 @@ import {
   ActivityEvent,
   GrammarSection,
   LeaderboardEntry,
+  PlatformLocalState,
   QuizResult,
   ThcsGrade,
   UserProfile,
@@ -24,6 +27,13 @@ import {
   VocabProgress,
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  CloudPlatformSettings,
+  parsePlatformFromCloud,
+  PLATFORM_SCHEMA_VERSION,
+  PLATFORM_SETTINGS_DOC_ID,
+  serializePlatformForCloud,
+} from './syncEngine';
 import defaultAvatarImg from '../assets/images/avatar_learner_default_1798347885436.jpg';
 
 const STORAGE_KEYS = {
@@ -56,7 +66,7 @@ export function createDefaultProfile(): UserProfile {
     dailyWordGoal: 15,
     dailyXpGoal: 100,
     theme: 'light',
-    updatedAt: Date.now(),
+    updatedAt: 0,
   };
 }
 
@@ -472,10 +482,87 @@ export async function deletePublicDeckCloud(
 
 export interface UserCloudData {
   profile?: UserProfile;
+  platformSettings?: CloudPlatformSettings | null;
   progressMap: Record<string, VocabProgress>;
   quizzes: QuizResult[];
   activities: ActivityEvent[];
   awardedKeys: string[];
+}
+
+function mapProfileDoc(pData: Record<string, unknown>): UserProfile {
+  return {
+    displayName: String(pData.displayName ?? 'Học viên tiếng Nhật'),
+    avatarUrl: normalizeAvatarUrl(pData.avatarUrl),
+    xp: Number(pData.xp ?? 0),
+    streakDays: Number(pData.streakDays ?? 0),
+    longestStreak: Number(pData.longestStreak ?? 0),
+    lastStudyDate: pData.lastStudyDate ? String(pData.lastStudyDate) : null,
+    dailyWordGoal: Number(pData.dailyWordGoal ?? 15),
+    dailyXpGoal: Number(pData.dailyXpGoal ?? 100),
+    theme: pData.theme === 'dark' ? 'dark' : 'light',
+    updatedAt: toMillis(pData.updatedAt),
+  };
+}
+
+function mapProgressDoc(id: string, x: Record<string, unknown>): VocabProgress {
+  return {
+    vocabId: id,
+    isMastered: Boolean(x.isMastered),
+    isFavorite: Boolean(x.isFavorite),
+    reviewCount: Number(x.reviewCount ?? 0),
+    correctCount: Number(x.correctCount ?? 0),
+    wrongCount: Number(x.wrongCount ?? 0),
+    lastReviewedAt: x.lastReviewedAt ? toMillis(x.lastReviewedAt) : null,
+    updatedAt: toMillis(x.updatedAt),
+  };
+}
+
+function mapQuizDoc(id: string, x: Record<string, unknown>): QuizResult {
+  const wrongRaw = Array.isArray(x.wrongItems) ? x.wrongItems : [];
+  return {
+    id,
+    deckId: String(x.deckId ?? ''),
+    title: String(x.title ?? ''),
+    difficulty: (x.difficulty as QuizResult['difficulty']) ?? 'basic',
+    totalQuestions: Number(x.totalQuestions ?? 0),
+    correctCount: Number(x.correctCount ?? 0),
+    wrongCount: Number(x.wrongCount ?? 0),
+    score: Number(x.score ?? 0),
+    durationSeconds: Number(x.durationSeconds ?? 0),
+    timeLimitMinutes: Number(x.timeLimitMinutes ?? 0),
+    wrongItems: wrongRaw.map((w: Record<string, unknown>) => ({
+      vocabId: String(w.vocabId ?? ''),
+      question: String(w.question ?? ''),
+      userAnswer: String(w.userAnswer ?? ''),
+      correctAnswer: String(w.correctAnswer ?? ''),
+      explanation: String(w.explanation ?? ''),
+      mode: String(w.mode ?? ''),
+    })),
+    createdAt: toMillis(x.createdAt),
+  };
+}
+
+function mapActivityDoc(id: string, x: Record<string, unknown>): ActivityEvent {
+  return {
+    id,
+    dedupeKey: String(x.dedupeKey ?? id),
+    type: (x.type as ActivityEvent['type']) ?? 'vocab_review',
+    title: String(x.title ?? ''),
+    xpEarned: Number(x.xpEarned ?? 0),
+    dateKey: String(x.dateKey ?? ''),
+    createdAt: toMillis(x.createdAt),
+  };
+}
+
+function mapSettingsDoc(x: Record<string, unknown>): CloudPlatformSettings {
+  const stateJson = typeof x.stateJson === 'string' ? x.stateJson : '{}';
+  return {
+    schemaVersion: Number(x.schemaVersion ?? PLATFORM_SCHEMA_VERSION),
+    clientUpdatedAt: Number(x.clientUpdatedAt ?? 0),
+    stateJson,
+    state: parsePlatformFromCloud(stateJson),
+    updatedAt: toMillis(x.updatedAt),
+  };
 }
 
 export async function loadUserCloudData(uid: string): Promise<UserCloudData | null> {
@@ -484,6 +571,11 @@ export async function loadUserCloudData(uid: string): Promise<UserCloudData | nu
   let currentOp: OperationType = OperationType.GET;
   try {
     const profileSnap = await getDoc(doc(db, 'users', uid));
+
+    currentPath = `users/${uid}/settings/${PLATFORM_SETTINGS_DOC_ID}`;
+    const settingsSnap = await getDoc(doc(db, 'users', uid, 'settings', PLATFORM_SETTINGS_DOC_ID)).catch(
+      () => null
+    );
 
     currentOp = OperationType.LIST;
     currentPath = `users/${uid}/progress`;
@@ -497,6 +589,7 @@ export async function loadUserCloudData(uid: string): Promise<UserCloudData | nu
 
     if (
       !profileSnap.exists() &&
+      (!settingsSnap || !settingsSnap.exists()) &&
       progressSnap.empty &&
       quizzesSnap.empty &&
       activitiesSnap.empty
@@ -504,84 +597,28 @@ export async function loadUserCloudData(uid: string): Promise<UserCloudData | nu
       return null;
     }
 
-    const pData = profileSnap.exists() ? profileSnap.data() : null;
-    const profile: UserProfile | undefined = pData
-      ? {
-          displayName: String(pData.displayName ?? 'Học viên tiếng Nhật'),
-          avatarUrl: normalizeAvatarUrl(pData.avatarUrl),
-          xp: Number(pData.xp ?? 0),
-          streakDays: Number(pData.streakDays ?? 0),
-          longestStreak: Number(pData.longestStreak ?? 0),
-          lastStudyDate: pData.lastStudyDate ? String(pData.lastStudyDate) : null,
-          dailyWordGoal: Number(pData.dailyWordGoal ?? 15),
-          dailyXpGoal: Number(pData.dailyXpGoal ?? 100),
-          theme: pData.theme === 'dark' ? 'dark' : 'light',
-          updatedAt: toMillis(pData.updatedAt),
-        }
-      : undefined;
+    const profile = profileSnap.exists() ? mapProfileDoc(profileSnap.data()) : undefined;
+    const platformSettings =
+      settingsSnap && settingsSnap.exists() ? mapSettingsDoc(settingsSnap.data()) : null;
 
     const progressMap: Record<string, VocabProgress> = {};
     for (const d of progressSnap.docs) {
-      const x = d.data();
-      progressMap[d.id] = {
-        vocabId: d.id,
-        isMastered: Boolean(x.isMastered),
-        isFavorite: Boolean(x.isFavorite),
-        reviewCount: Number(x.reviewCount ?? 0),
-        correctCount: Number(x.correctCount ?? 0),
-        wrongCount: Number(x.wrongCount ?? 0),
-        lastReviewedAt: x.lastReviewedAt ? toMillis(x.lastReviewedAt) : null,
-        updatedAt: toMillis(x.updatedAt),
-      };
+      progressMap[d.id] = mapProgressDoc(d.id, d.data());
     }
 
     const quizzes: QuizResult[] = quizzesSnap.docs
-      .map((d) => {
-        const x = d.data();
-        const wrongRaw = Array.isArray(x.wrongItems) ? x.wrongItems : [];
-        return {
-          id: d.id,
-          deckId: String(x.deckId ?? ''),
-          title: String(x.title ?? ''),
-          difficulty: (x.difficulty as QuizResult['difficulty']) ?? 'basic',
-          totalQuestions: Number(x.totalQuestions ?? 0),
-          correctCount: Number(x.correctCount ?? 0),
-          wrongCount: Number(x.wrongCount ?? 0),
-          score: Number(x.score ?? 0),
-          durationSeconds: Number(x.durationSeconds ?? 0),
-          timeLimitMinutes: Number(x.timeLimitMinutes ?? 0),
-          wrongItems: wrongRaw.map((w: Record<string, unknown>) => ({
-            vocabId: String(w.vocabId ?? ''),
-            question: String(w.question ?? ''),
-            userAnswer: String(w.userAnswer ?? ''),
-            correctAnswer: String(w.correctAnswer ?? ''),
-            explanation: String(w.explanation ?? ''),
-            mode: String(w.mode ?? ''),
-          })),
-          createdAt: toMillis(x.createdAt),
-        };
-      })
+      .map((d) => mapQuizDoc(d.id, d.data()))
       .sort((a, b) => b.createdAt - a.createdAt);
 
     const activities: ActivityEvent[] = activitiesSnap.docs
-      .map((d) => {
-        const x = d.data();
-        return {
-          id: d.id,
-          dedupeKey: String(x.dedupeKey ?? d.id),
-          type: (x.type as ActivityEvent['type']) ?? 'vocab_review',
-          title: String(x.title ?? ''),
-          xpEarned: Number(x.xpEarned ?? 0),
-          dateKey: String(x.dateKey ?? ''),
-          createdAt: toMillis(x.createdAt),
-        };
-      })
+      .map((d) => mapActivityDoc(d.id, d.data()))
       .sort((a, b) => b.createdAt - a.createdAt);
 
     const awardedKeys = activities.map((a) => a.dedupeKey);
 
     return {
       profile,
+      platformSettings,
       progressMap,
       quizzes,
       activities,
@@ -590,6 +627,156 @@ export async function loadUserCloudData(uid: string): Promise<UserCloudData | nu
   } catch (error) {
     handleFirestoreError(error, currentOp, currentPath);
   }
+}
+
+export async function loadPlatformSettingsCloud(
+  uid: string
+): Promise<CloudPlatformSettings | null> {
+  if (!db || !uid) return null;
+  const path = `users/${uid}/settings/${PLATFORM_SETTINGS_DOC_ID}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'settings', PLATFORM_SETTINGS_DOC_ID));
+    if (!snap.exists()) return null;
+    return mapSettingsDoc(snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function savePlatformSettingsCloud(
+  uid: string,
+  stateOrJson: PlatformLocalState | string,
+  clientUpdatedAt = Date.now()
+): Promise<string> {
+  if (!db || !uid) return '';
+  const stateJson =
+    typeof stateOrJson === 'string' ? stateOrJson : serializePlatformForCloud(stateOrJson);
+  const path = `users/${uid}/settings/${PLATFORM_SETTINGS_DOC_ID}`;
+  const ref = doc(db, 'users', uid, 'settings', PLATFORM_SETTINGS_DOC_ID);
+  const safeClientTs = toSafeInt(clientUpdatedAt, 0, 9999999999999);
+  try {
+    const existing = await getDoc(ref);
+    const mutableFields = {
+      schemaVersion: PLATFORM_SCHEMA_VERSION,
+      clientUpdatedAt: safeClientTs,
+      stateJson,
+      updatedAt: serverTimestamp(),
+    };
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, mutableFields);
+    }
+    return stateJson;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Real-time listeners (read-only: callers MUST NOT echo writes back inside callbacks)
+
+export function subscribeUserProfile(
+  uid: string,
+  onData: (profile: UserProfile | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!db || !uid) return () => undefined;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      onData(snap.exists() ? mapProfileDoc(snap.data()) : null);
+    },
+    (err) => {
+      console.warn('Profile snapshot error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserPlatformSettings(
+  uid: string,
+  onData: (settings: CloudPlatformSettings | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!db || !uid) return () => undefined;
+  return onSnapshot(
+    doc(db, 'users', uid, 'settings', PLATFORM_SETTINGS_DOC_ID),
+    (snap) => {
+      onData(snap.exists() ? mapSettingsDoc(snap.data()) : null);
+    },
+    (err) => {
+      console.warn('Platform settings snapshot error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserProgress(
+  uid: string,
+  onData: (progressMap: Record<string, VocabProgress>) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!db || !uid) return () => undefined;
+  return onSnapshot(
+    ownerQuery(collection(db, 'users', uid, 'progress'), uid, 2000),
+    (snap) => {
+      const map: Record<string, VocabProgress> = {};
+      for (const d of snap.docs) {
+        map[d.id] = mapProgressDoc(d.id, d.data());
+      }
+      onData(map);
+    },
+    (err) => {
+      console.warn('Progress snapshot error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserQuizzes(
+  uid: string,
+  onData: (quizzes: QuizResult[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!db || !uid) return () => undefined;
+  return onSnapshot(
+    ownerQuery(collection(db, 'users', uid, 'quizzes'), uid, 100),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapQuizDoc(d.id, d.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onData(list);
+    },
+    (err) => {
+      console.warn('Quizzes snapshot error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserActivity(
+  uid: string,
+  onData: (activities: ActivityEvent[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!db || !uid) return () => undefined;
+  return onSnapshot(
+    ownerQuery(collection(db, 'users', uid, 'activity'), uid, 200),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapActivityDoc(d.id, d.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onData(list);
+    },
+    (err) => {
+      console.warn('Activity snapshot error:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function saveUserProgressCloud(

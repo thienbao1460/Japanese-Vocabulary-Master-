@@ -184,6 +184,7 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "avatarUrl": { "type": "string", "maxLength": 300 },
+        "grade": { "type": "integer" },
         "xp": { "type": "integer" },
         "level": { "type": "integer" },
         "streakDays": { "type": "integer" },
@@ -195,6 +196,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "displayName", "xp", "level", "streakDays", "masteredCount", "isHidden", "isAdminManaged", "createdAt", "updatedAt"]
+    },
+    "UserPlatformSettings": {
+      "title": "UserPlatformSettings",
+      "description": "Private cross-device synced learning state (Kanji, Kana, THCS lessons & exercise history, SRS, bookmarks, achievements, settings, and study statistics) strictly isolated per authenticated UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "integer" },
+        "clientUpdatedAt": { "type": "integer" },
+        "stateJson": { "type": "string", "minLength": 2, "maxLength": 450000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "schemaVersion", "clientUpdatedAt", "stateJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -218,6 +233,10 @@
       "schema": { "$ref": "VocabProgress" },
       "description": "Private per-user learning progress per shared vocabId."
     },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "UserPlatformSettings" },
+      "description": "Private per-user synced learning state and preferences owned strictly by userId."
+    },
     "/users/{userId}/decks/{deckId}": {
       "schema": { "$ref": "VocabDeck" },
       "description": "Legacy private vocabulary decks owned by userId (for migration)."
@@ -240,7 +259,7 @@
     },
     "/leaderboard/{entryId}": {
       "schema": { "$ref": "LeaderboardEntry" },
-      "description": "Public online leaderboard readable by all visitors; learners can auto-sync their own row unless locked by admin; admin has full CRUD control."
+      "description": "Public online leaderboard readable by all visitors; learners can auto-sync their own row unless locked by admin; admin can moderate visibility and notes only."
     }
   }
 }
