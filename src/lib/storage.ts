@@ -17,6 +17,7 @@ import {
   GrammarSection,
   LeaderboardEntry,
   QuizResult,
+  ThcsGrade,
   UserProfile,
   VocabDeck,
   VocabItem,
@@ -822,6 +823,11 @@ export async function loadLeaderboard(): Promise<LeaderboardEntry[]> {
       .map((d) => {
         const x = d.data();
         const rawAvatar = typeof x.avatarUrl === 'string' ? x.avatarUrl : '';
+        const rawGrade = Number(x.grade);
+        const parsedGrade: ThcsGrade | null =
+          rawGrade === 6 || rawGrade === 7 || rawGrade === 8 || rawGrade === 9
+            ? rawGrade
+            : null;
         return {
           id: d.id,
           ownerId: String(x.ownerId ?? d.id),
@@ -831,6 +837,7 @@ export async function loadLeaderboard(): Promise<LeaderboardEntry[]> {
           level: Math.max(1, Number(x.level ?? 1)),
           streakDays: Number(x.streakDays ?? 0),
           masteredCount: Number(x.masteredCount ?? 0),
+          grade: parsedGrade,
           isHidden: Boolean(x.isHidden),
           isAdminManaged: Boolean(x.isAdminManaged),
           note: String(x.note ?? ''),
@@ -851,6 +858,7 @@ export interface MyLeaderboardSyncPayload {
   level: number;
   streakDays: number;
   masteredCount: number;
+  grade?: ThcsGrade | null;
 }
 
 function toSafeInt(val: unknown, min: number, max: number): number {
@@ -876,10 +884,14 @@ export async function syncMyLeaderboardEntry(
     const safeLevel = toSafeInt(payload.level, 1, 1000);
     const safeStreak = toSafeInt(payload.streakDays, 0, 10000);
     const safeMastered = toSafeInt(payload.masteredCount, 0, 50000);
+    const safeGrade: ThcsGrade | null =
+      payload.grade === 6 || payload.grade === 7 || payload.grade === 8 || payload.grade === 9
+        ? payload.grade
+        : null;
 
     if (!snap.exists()) {
       currentOp = OperationType.CREATE;
-      await setDoc(ref, {
+      const createData: Record<string, unknown> = {
         ownerId: entryId,
         displayName: safeName,
         avatarUrl: safeAvatar,
@@ -892,11 +904,18 @@ export async function syncMyLeaderboardEntry(
         note: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (safeGrade !== null) createData.grade = safeGrade;
+      await setDoc(ref, createData);
       return 'created';
     }
 
     const cur = snap.data();
+    const curGrade = Number(cur.grade);
+    const normalizedCurGrade: ThcsGrade | null =
+      curGrade === 6 || curGrade === 7 || curGrade === 8 || curGrade === 9 ? curGrade : null;
+
+    const gradeNeedsUpdate = safeGrade !== null && normalizedCurGrade !== safeGrade;
 
     const unchanged =
       String(cur.displayName ?? '') === safeName &&
@@ -904,12 +923,13 @@ export async function syncMyLeaderboardEntry(
       Number(cur.xp ?? 0) === safeXp &&
       Number(cur.level ?? 1) === safeLevel &&
       Number(cur.streakDays ?? 0) === safeStreak &&
-      Number(cur.masteredCount ?? 0) === safeMastered;
+      Number(cur.masteredCount ?? 0) === safeMastered &&
+      !gradeNeedsUpdate;
 
     if (unchanged) return 'skipped';
 
     currentOp = OperationType.UPDATE;
-    await updateDoc(ref, {
+    const updateData: Record<string, unknown> = {
       displayName: safeName,
       avatarUrl: safeAvatar,
       xp: safeXp,
@@ -917,7 +937,9 @@ export async function syncMyLeaderboardEntry(
       streakDays: safeStreak,
       masteredCount: safeMastered,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (safeGrade !== null) updateData.grade = safeGrade;
+    await updateDoc(ref, updateData);
     return 'updated';
   } catch (error) {
     handleFirestoreError(error, currentOp, path);

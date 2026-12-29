@@ -1,13 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Bookmark, BookOpen, CheckCircle2, GraduationCap, HelpCircle, RotateCcw, Search, Volume2, XCircle } from 'lucide-react';
-import { GrammarSection, JlptLevel } from '../types';
+import { GrammarSection, JlptLevel, ThcsGrade, VocabDeck } from '../types';
+import { getDeckGrade, THCS_GRADES } from '../lib/deckGrade';
 import { speakJapanese } from '../lib/tts';
 import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
 import { GRAMMAR_ACADEMY } from '../data/grammarAcademy';
 
 interface GrammarViewProps {
+  decks?: VocabDeck[];
   grammar: GrammarSection[];
   isAdmin: boolean;
+  gradeFilter?: ThcsGrade | 'all';
+  onChangeGradeFilter?: (grade: ThcsGrade | 'all') => void;
   bookmarkedIds?: string[];
   onToggleBookmark?: (id: string) => void;
   onRefreshPublic: () => void;
@@ -78,8 +82,11 @@ function buildGrammarQuiz(sections: GrammarSection[]): GrammarQuestion[] {
 const JLPT_LEVELS: Array<JlptLevel | 'ALL'> = ['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'];
 
 export function GrammarView({
+  decks = [],
   grammar,
   isAdmin,
+  gradeFilter,
+  onChangeGradeFilter,
   bookmarkedIds = [],
   onToggleBookmark,
   onRefreshPublic,
@@ -89,6 +96,13 @@ export function GrammarView({
   const [subTab, setSubTab] = useState<'learn' | 'academy' | 'practice'>(
     grammar.length > 0 ? 'learn' : 'academy'
   );
+  const [internalGradeFilter, setInternalGradeFilter] = useState<ThcsGrade | 'all'>('all');
+  const activeGradeFilter = gradeFilter ?? internalGradeFilter;
+  const setActiveGradeFilter = (next: ThcsGrade | 'all') => {
+    if (onChangeGradeFilter) onChangeGradeFilter(next);
+    else setInternalGradeFilter(next);
+  };
+
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [levelFilter, setLevelFilter] = useState<JlptLevel | 'ALL'>('ALL');
   const [search, setSearch] = useState('');
@@ -100,23 +114,49 @@ export function GrammarView({
   const [score, setScore] = useState(0);
   const [finished, setFinished] = useState(false);
 
+  const deckGradeMap = useMemo(() => {
+    const map = new Map<string, ThcsGrade>();
+    decks.forEach((d) => map.set(d.id, getDeckGrade(d)));
+    return map;
+  }, [decks]);
+
+  const getSectionGrade = (sec: GrammarSection): ThcsGrade => {
+    return deckGradeMap.get(sec.deckId) ?? 6;
+  };
+
+  const gradeCounts = useMemo(() => {
+    const counts: Record<ThcsGrade | 'all', number> = { all: grammar.length, 6: 0, 7: 0, 8: 0, 9: 0 };
+    grammar.forEach((g) => {
+      counts[deckGradeMap.get(g.deckId) ?? 6] += 1;
+    });
+    return counts;
+  }, [grammar, deckGradeMap]);
+
+  const gradeGrammar = useMemo(() => {
+    if (activeGradeFilter === 'all') return grammar;
+    return grammar.filter((sec) => (deckGradeMap.get(sec.deckId) ?? 6) === activeGradeFilter);
+  }, [grammar, activeGradeFilter, deckGradeMap]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
-    grammar.forEach((g) => set.add(g.category || 'Ngữ pháp'));
+    gradeGrammar.forEach((g) => set.add(g.category || 'Ngữ pháp'));
     return Array.from(set);
-  }, [grammar]);
+  }, [gradeGrammar]);
+
+  const effectiveCategory =
+    categoryFilter === 'all' || categories.includes(categoryFilter) ? categoryFilter : 'all';
 
   const filteredSections = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return grammar.filter((sec) => {
-      if (categoryFilter !== 'all' && sec.category !== categoryFilter) return false;
+    return gradeGrammar.filter((sec) => {
+      if (effectiveCategory !== 'all' && sec.category !== effectiveCategory) return false;
       if (!q) return true;
       const hay = `${sec.title} ${sec.category} ${sec.headers.join(' ')} ${sec.rows
         .map((r) => r.join(' '))
         .join(' ')} ${sec.notes.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [grammar, categoryFilter, search]);
+  }, [gradeGrammar, effectiveCategory, search]);
 
   const filteredAcademy = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -129,7 +169,7 @@ export function GrammarView({
   }, [levelFilter, search]);
 
   const startPractice = () => {
-    const qs = buildGrammarQuiz(grammar);
+    const qs = buildGrammarQuiz(gradeGrammar);
     setQuestions(qs);
     setQIdx(0);
     setSelectedOpt(null);
@@ -169,7 +209,7 @@ export function GrammarView({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            Bảng Excel Admin ({grammar.length})
+            Bảng Excel Admin ({gradeGrammar.length})
           </button>
           <button
             type="button"
@@ -183,7 +223,7 @@ export function GrammarView({
             <GraduationCap className="w-3.5 h-3.5" />
             Thư viện JLPT ({GRAMMAR_ACADEMY.length})
           </button>
-          {grammar.length > 0 && (
+          {gradeGrammar.length > 0 && (
             <button
               type="button"
               onClick={startPractice}
@@ -212,18 +252,49 @@ export function GrammarView({
               />
             </div>
             {subTab === 'learn' ? (
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] text-xs font-medium text-[var(--text-primary)]"
-              >
-                <option value="all">Tất cả phân loại</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-muted)]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveGradeFilter('all')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                      activeGradeFilter === 'all'
+                        ? 'bg-[var(--surface)] text-[var(--accent)] shadow-xs'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Tất cả ({gradeCounts.all})
+                  </button>
+                  {THCS_GRADES.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setActiveGradeFilter(g)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                        activeGradeFilter === g
+                          ? 'bg-[var(--surface)] text-[var(--accent)] shadow-xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Lớp {g} ({gradeCounts[g]})
+                    </button>
+                  ))}
+                </div>
+                {categories.length > 0 && (
+                  <select
+                    value={effectiveCategory}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    <option value="all">Tất cả phân loại</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             ) : (
               <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-muted)]">
                 {JLPT_LEVELS.map((lvl) => (
@@ -233,7 +304,7 @@ export function GrammarView({
                     onClick={() => setLevelFilter(lvl)}
                     className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                       levelFilter === lvl
-                        ? 'bg-[var(--surface)] theme-accent-text shadow-xs'
+                        ? 'bg-[var(--surface)] text-[var(--accent)] shadow-xs'
                         : 'text-[var(--text-secondary)]'
                     }`}
                   >
@@ -343,10 +414,18 @@ export function GrammarView({
           )}
         </div>
       ) : subTab === 'learn' ? (
-        grammar.length === 0 ? (
+        gradeGrammar.length === 0 ? (
           <EmptyDeckNotice
-            title="Chưa có dữ liệu sheet Ngữ pháp từ Admin"
-            description="Bạn có thể học ngay tại tab Thư viện JLPT phía trên, hoặc đăng nhập Admin để nhập file Excel bảng chữ cái & quy tắc ngữ pháp."
+            title={
+              activeGradeFilter === 'all'
+                ? 'Chưa có dữ liệu sheet Ngữ pháp từ Admin'
+                : `Chưa đẩy lên ngữ pháp cho Lớp ${activeGradeFilter}`
+            }
+            description={
+              activeGradeFilter === 'all'
+                ? 'Bạn có thể học ngay tại tab Thư viện JLPT phía trên, hoặc đăng nhập Admin để nhập file Excel bảng chữ cái & quy tắc ngữ pháp.'
+                : `Quản trị viên chưa tải file Excel ngữ pháp nào cho Lớp ${activeGradeFilter}. Bạn có thể chọn lớp khác hoặc kiểm tra lại sau.`
+            }
             isAdmin={isAdmin}
             onImportClick={onOpenImport}
             onRefreshClick={onRefreshPublic}
@@ -366,7 +445,7 @@ export function GrammarView({
                 <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs text-violet-600 dark:text-violet-300 font-medium mb-0.5">
-                      {sec.category} · Sheet {sec.sheetName}
+                      Lớp {getSectionGrade(sec)} · {sec.category} · Sheet {sec.sheetName}
                     </p>
                     <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
                       {sec.title}

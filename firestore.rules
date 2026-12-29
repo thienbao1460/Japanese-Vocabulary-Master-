@@ -166,6 +166,7 @@ service cloud.firestore {
         && data.level is int && data.level >= 1 && data.level <= 1000
         && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000
         && data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 50000
+        && (!('grade' in data) || (data.grade is int && data.grade >= 6 && data.grade <= 9))
         && data.isHidden is bool
         && data.isAdminManaged is bool
         && (!('note' in data) || (data.note is string && data.note.size() <= 160))
@@ -238,7 +239,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll(['ownerId', 'displayName', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['ownerId', 'displayName', 'avatarUrl', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'note', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'avatarUrl', 'grade', 'xp', 'level', 'streakDays', 'masteredCount', 'isHidden', 'isAdminManaged', 'note', 'createdAt', 'updatedAt'])
         && isVerified()
         && isOwner(entryId)
         && incoming().ownerId == request.auth.uid
@@ -261,7 +262,7 @@ service cloud.firestore {
             && existing().ownerId == request.auth.uid
             && incoming().isHidden == existing().isHidden
             && incoming().isAdminManaged == existing().isAdminManaged
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'xp', 'level', 'streakDays', 'masteredCount', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'grade', 'xp', 'level', 'streakDays', 'masteredCount', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(entryId);

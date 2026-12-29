@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { LeaderboardEntry } from '../types';
+import { LeaderboardEntry, ThcsGrade } from '../types';
+import { THCS_GRADES } from '../lib/deckGrade';
 import { getLevelTitle } from '../lib/gamification';
 import { DEFAULT_AVATAR_URL } from '../lib/storage';
 
@@ -23,6 +24,8 @@ interface LeaderboardViewProps {
   loading: boolean;
   user: User | null;
   isAdmin: boolean;
+  memberGrade: ThcsGrade | null;
+  onChangeMemberGrade: (grade: ThcsGrade) => Promise<void>;
   onRefresh: () => void;
   onOpenAuth: () => void;
   onAdminUpdateModeration: (entryId: string, moderation: { isHidden: boolean; note: string }) => Promise<void>;
@@ -31,12 +34,15 @@ interface LeaderboardViewProps {
 }
 
 type SortKey = 'xp' | 'masteredCount' | 'streakDays';
+type GradeFilter = 'all' | ThcsGrade;
 
 export function LeaderboardView({
   entries,
   loading,
   user,
   isAdmin,
+  memberGrade,
+  onChangeMemberGrade,
   onRefresh,
   onOpenAuth,
   onAdminUpdateModeration,
@@ -44,16 +50,34 @@ export function LeaderboardView({
   onAdminDelete,
 }: LeaderboardViewProps) {
   const [sortKey, setSortKey] = useState<SortKey>('xp');
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
   const [search, setSearch] = useState('');
   const [editingEntry, setEditingEntry] = useState<LeaderboardEntry | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [hiddenDraft, setHiddenDraft] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingGrade, setSavingGrade] = useState(false);
+
+  const visibleBase = useMemo(
+    () => (isAdmin ? entries : entries.filter((e) => !e.isHidden)),
+    [entries, isAdmin]
+  );
+
+  const gradeCounts = useMemo(() => {
+    const counts: Record<GradeFilter, number> = { all: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+    for (const e of visibleBase) {
+      if (e.isHidden && !isAdmin) continue;
+      counts.all += 1;
+      if (e.grade) counts[e.grade] += 1;
+    }
+    return counts;
+  }, [visibleBase, isAdmin]);
 
   // Regular learners only see visible entries; Admin sees all (including hidden)
   const sortedEntries = useMemo(() => {
-    const visible = isAdmin ? entries : entries.filter((e) => !e.isHidden);
-    const copy = [...visible];
+    const filteredByGrade =
+      gradeFilter === 'all' ? visibleBase : visibleBase.filter((e) => e.grade === gradeFilter);
+    const copy = [...filteredByGrade];
     copy.sort((a, b) => {
       if (sortKey === 'masteredCount') {
         return b.masteredCount - a.masteredCount || b.xp - a.xp || b.streakDays - a.streakDays;
@@ -64,7 +88,7 @@ export function LeaderboardView({
       return b.xp - a.xp || b.masteredCount - a.masteredCount || b.streakDays - a.streakDays;
     });
     return copy;
-  }, [entries, isAdmin, sortKey]);
+  }, [visibleBase, gradeFilter, sortKey]);
 
   const rankedPublic = useMemo(() => {
     return sortedEntries.filter((e) => !e.isHidden);
@@ -166,6 +190,67 @@ export function LeaderboardView({
             </button>
           )}
         </div>
+
+        {/* Grade tabs & current user's own grade selector */}
+        <div className="w-full pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setGradeFilter('all')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                gradeFilter === 'all'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Tất cả các lớp ({gradeCounts.all})
+            </button>
+            {THCS_GRADES.map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setGradeFilter(g)}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  gradeFilter === g
+                    ? 'bg-white dark:bg-slate-700 text-violet-600 dark:text-violet-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Lớp {g} ({gradeCounts[g]})
+              </button>
+            ))}
+          </div>
+
+          {user && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">
+                Lớp của bạn:
+              </span>
+              <select
+                value={memberGrade ?? ''}
+                disabled={savingGrade}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (val === 6 || val === 7 || val === 8 || val === 9) {
+                    setSavingGrade(true);
+                    void onChangeMemberGrade(val).finally(() => setSavingGrade(false));
+                  }
+                }}
+                aria-label="Chọn lớp của bạn"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500 disabled:opacity-50"
+              >
+                <option value="" disabled>
+                  Chưa chọn lớp
+                </option>
+                {THCS_GRADES.map((g) => (
+                  <option key={g} value={g}>
+                    Lớp {g}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Top 3 Podium */}
@@ -199,9 +284,14 @@ export function LeaderboardView({
                   <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                     Hạng #{rank} · Cấp {entry.level}
                   </div>
-                  <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
-                    {entry.displayName}
-                    {user?.uid === entry.id ? ' (Bạn)' : ''}
+                  <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">
+                      {entry.displayName}
+                      {user?.uid === entry.id ? ' (Bạn)' : ''}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md shrink-0">
+                      {entry.grade ? `Lớp ${entry.grade}` : 'Chưa chọn lớp'}
+                    </span>
                   </div>
                   <div className="font-mono-num text-sm font-bold text-violet-600 dark:text-violet-300 mt-0.5">
                     {getMetricValue(entry)}
@@ -262,6 +352,8 @@ export function LeaderboardView({
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
               {entries.length === 0
                 ? 'Chưa có học viên nào xuất hiện trên bảng xếp hạng. Khi có người mới đăng nhập Google, họ sẽ tự động hiển thị tại đây.'
+                : gradeFilter !== 'all' && sortedEntries.length === 0
+                ? `Chưa có thành viên nào ở Lớp ${gradeFilter}.`
                 : 'Không tìm thấy học viên khớp với từ khóa.'}
             </p>
           </div>
@@ -312,13 +404,16 @@ export function LeaderboardView({
                             className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                           />
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 truncate">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
                               <span className="truncate">{entry.displayName}</span>
                               {isMe && (
                                 <span className="text-[11px] font-semibold text-violet-600 dark:text-violet-300 shrink-0">
                                   (Bạn)
                                 </span>
                               )}
+                              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md shrink-0">
+                                {entry.grade ? `Lớp ${entry.grade}` : 'Chưa chọn lớp'}
+                              </span>
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                               {entry.isHidden ? 'Đang ẩn khỏi bảng xếp hạng' : entry.note || getLevelTitle(entry.level)}
@@ -414,8 +509,11 @@ export function LeaderboardView({
                   className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-                    {editingEntry.displayName}
+                  <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{editingEntry.displayName}</span>
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 rounded-md shrink-0">
+                      {editingEntry.grade ? `Lớp ${editingEntry.grade}` : 'Chưa chọn lớp'}
+                    </span>
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
                     {editingEntry.xp.toLocaleString('vi-VN')} XP · {editingEntry.masteredCount} từ · {editingEntry.streakDays} ngày

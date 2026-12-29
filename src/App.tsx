@@ -13,6 +13,7 @@ import {
   PlatformLocalState,
   QuizResult,
   StudyScheduleItem,
+  ThcsGrade,
   ThemePreset,
   UserProfile,
   VocabDeck,
@@ -60,6 +61,7 @@ import {
 } from './lib/gamification';
 import { createDefaultPlatformState, loadPlatformState, savePlatformState } from './lib/learningStore';
 import { computeNextSrs, SrsRating } from './lib/srs';
+import { applyDeckGrade } from './lib/deckGrade';
 import { deleteWallpaperBlob, getWallpaperBlob, saveWallpaperBlob } from './lib/mediaStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
@@ -108,6 +110,9 @@ function MainApp() {
 
   // Modals & UI feedback
   const [importOpen, setImportOpen] = useState(false);
+  const [importDefaultGrade, setImportDefaultGrade] = useState<ThcsGrade>(6);
+  const [activeThcsGrade, setActiveThcsGrade] = useState<ThcsGrade>(6);
+  const [grammarGradeFilter, setGrammarGradeFilter] = useState<ThcsGrade | 'all'>(6);
   const [authOpen, setAuthOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
@@ -342,6 +347,7 @@ function MainApp() {
             ).level,
             streakDays: effectiveProf.streakDays,
             masteredCount: effectiveMastered,
+            grade: platformState.memberGrade,
           }).catch((e) => console.error('Leaderboard auto-sync error:', e));
           await refreshLeaderboard(true);
 
@@ -385,6 +391,15 @@ function MainApp() {
     [profile, vocab, grammar, quizzes, activities]
   );
 
+  // Hydrate memberGrade from cloud leaderboard entry if not yet set locally
+  useEffect(() => {
+    if (!user || platformState.memberGrade !== null) return;
+    const mine = leaderboard.find((e) => e.id === user.uid);
+    if (mine && mine.grade) {
+      setPlatformState((prev) => (prev.memberGrade === null ? { ...prev, memberGrade: mine.grade } : prev));
+    }
+  }, [user, leaderboard, platformState.memberGrade]);
+
   // Debounced auto-sync of signed-in learner's stats to the public leaderboard
   useEffect(() => {
     if (!firebaseEnabled || !user || hydratedUidRef.current !== user.uid) return;
@@ -396,6 +411,7 @@ function MainApp() {
         level: stats.level,
         streakDays: stats.streakDays,
         masteredCount: stats.masteredCount,
+        grade: platformState.memberGrade,
       })
         .then((res) => {
           if (res !== 'skipped') {
@@ -409,6 +425,7 @@ function MainApp() {
     user,
     profile.displayName,
     profile.avatarUrl,
+    platformState.memberGrade,
     stats.xp,
     stats.level,
     stats.streakDays,
@@ -486,7 +503,39 @@ function MainApp() {
       setAuthOpen(true);
       return;
     }
+    setImportDefaultGrade(6);
     setImportOpen(true);
+  };
+
+  const handleOpenImportForGrade = (grade: ThcsGrade) => {
+    if (!requireAdmin()) {
+      setAuthOpen(true);
+      return;
+    }
+    setImportDefaultGrade(grade);
+    setImportOpen(true);
+  };
+
+  const handleChangeDeckGrade = async (deckId: string, grade: ThcsGrade) => {
+    if (!requireAdmin() || !user) return;
+    const existing = decks.find((d) => d.id === deckId);
+    if (!existing) return;
+    const updatedDeck: VocabDeck = {
+      ...existing,
+      description: applyDeckGrade(existing.description, grade),
+      updatedAt: Date.now(),
+    };
+    setSyncing(true);
+    try {
+      await publishDeckToPublic(user.uid, updatedDeck);
+      setDecks((prev) => prev.map((d) => (d.id === deckId ? updatedDeck : d)));
+      showToast(`Đã chuyển "${existing.title}" sang Lớp ${grade}!`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Không thể cập nhật lớp cho bộ Excel. Vui lòng thử lại.', 'error');
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleToggleTheme = () => {
@@ -1170,6 +1219,30 @@ function MainApp() {
     }
   };
 
+  const handleChangeMemberGrade = async (grade: ThcsGrade) => {
+    setPlatformState((prev) => ({ ...prev, memberGrade: grade }));
+    if (!firebaseEnabled || !user) {
+      showToast(`Đã chọn Lớp ${grade} trên thiết bị này.`, 'success');
+      return;
+    }
+    try {
+      await syncMyLeaderboardEntry(user.uid, {
+        displayName: profile.displayName || user.displayName || 'Học viên',
+        avatarUrl: user.photoURL || profile.avatarUrl || '',
+        xp: stats.xp,
+        level: stats.level,
+        streakDays: stats.streakDays,
+        masteredCount: stats.masteredCount,
+        grade,
+      });
+      await refreshLeaderboard(true);
+      showToast(`Đã cập nhật lớp của bạn thành Lớp ${grade}!`, 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Không thể đồng bộ lớp lên bảng xếp hạng. Vui lòng thử lại.', 'error');
+    }
+  };
+
   const legacyPrivateCount = legacyCatalog?.decks.length ?? 0;
 
   return (
@@ -1214,9 +1287,20 @@ function MainApp() {
 
       {activeTab === 'middle_school' && (
         <MiddleSchoolView
-          completedLessonIds={platformState.completedThcsLessons}
-          onCompleteLesson={handleCompleteThcsLesson}
-          onRecordMistake={handleRecordMistake}
+          decks={decks}
+          vocab={vocab}
+          grammar={grammar}
+          isAdmin={isAdmin}
+          selectedGrade={activeThcsGrade}
+          onSelectGrade={(grade) => {
+            setActiveThcsGrade(grade);
+            setGrammarGradeFilter(grade);
+          }}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onOpenImportForGrade={handleOpenImportForGrade}
+          onChangeDeckGrade={handleChangeDeckGrade}
+          onToggleMastered={handleToggleMastered}
+          onToggleFavorite={handleToggleFavorite}
         />
       )}
 
@@ -1292,8 +1376,14 @@ function MainApp() {
 
       {activeTab === 'grammar' && (
         <GrammarView
+          decks={decks}
           grammar={grammar}
           isAdmin={isAdmin}
+          gradeFilter={grammarGradeFilter}
+          onChangeGradeFilter={(next) => {
+            setGrammarGradeFilter(next);
+            if (next !== 'all') setActiveThcsGrade(next);
+          }}
           bookmarkedIds={platformState.grammarBookmarks}
           onToggleBookmark={handleToggleGrammarBookmark}
           onRefreshPublic={() => void refreshPublicCatalog(false)}
@@ -1326,6 +1416,8 @@ function MainApp() {
           loading={leaderboardLoading}
           user={user}
           isAdmin={isAdmin}
+          memberGrade={platformState.memberGrade}
+          onChangeMemberGrade={handleChangeMemberGrade}
           onRefresh={() => void refreshLeaderboard(false)}
           onOpenAuth={() => setAuthOpen(true)}
           onAdminUpdateModeration={handleAdminUpdateLeaderboardModeration}
@@ -1381,6 +1473,7 @@ function MainApp() {
         <ExcelImportModal
           open={importOpen}
           existingDecks={decks}
+          defaultGrade={importDefaultGrade}
           onClose={() => setImportOpen(false)}
           onImport={handleExcelImport}
         />

@@ -18,6 +18,7 @@ export function createDefaultPlatformState(): PlatformLocalState {
     appearance: { ...DEFAULT_APPEARANCE },
     musicVolume: 0.45,
     musicLoop: true,
+    memberGrade: null,
     completedThcsLessons: [],
     srsMap: {},
     kanjiMastered: [],
@@ -56,6 +57,13 @@ export function loadPlatformState(): PlatformLocalState {
       },
       musicVolume: typeof parsed.musicVolume === 'number' ? Math.max(0, Math.min(1, parsed.musicVolume)) : 0.45,
       musicLoop: typeof parsed.musicLoop === 'boolean' ? parsed.musicLoop : true,
+      memberGrade:
+        parsed.memberGrade === 6 ||
+        parsed.memberGrade === 7 ||
+        parsed.memberGrade === 8 ||
+        parsed.memberGrade === 9
+          ? parsed.memberGrade
+          : null,
       completedThcsLessons: Array.isArray(parsed.completedThcsLessons) ? parsed.completedThcsLessons : [],
       srsMap: parsed.srsMap ?? {},
       kanjiMastered: Array.isArray(parsed.kanjiMastered) ? parsed.kanjiMastered : [],

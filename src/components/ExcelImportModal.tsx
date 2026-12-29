@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -14,11 +14,13 @@ import {
   extractVocabFromSheet,
   parseExcelFile,
 } from '../lib/excelParser';
-import { GrammarSection, ParsedExcelSheet, VocabDeck, VocabItem } from '../types';
+import { applyDeckGrade, THCS_GRADES } from '../lib/deckGrade';
+import { GrammarSection, ParsedExcelSheet, ThcsGrade, VocabDeck, VocabItem } from '../types';
 
 interface ExcelImportModalProps {
   open: boolean;
   existingDecks: VocabDeck[];
+  defaultGrade?: ThcsGrade;
   onClose: () => void;
   onImport: (payload: {
     deck: VocabDeck;
@@ -43,6 +45,7 @@ const MAPPING_FIELDS: Array<{
 export function ExcelImportModal({
   open,
   existingDecks,
+  defaultGrade = 6,
   onClose,
   onImport,
 }: ExcelImportModalProps) {
@@ -58,8 +61,15 @@ export function ExcelImportModal({
   const [headerRows, setHeaderRows] = useState<Record<string, number>>({});
   const [deckMode, setDeckMode] = useState<'new' | 'existing'>('new');
   const [deckTitle, setDeckTitle] = useState('');
+  const [selectedGrade, setSelectedGrade] = useState<ThcsGrade>(defaultGrade);
   const [targetDeckId, setTargetDeckId] = useState(existingDecks[0]?.id ?? '');
   const [activeSheetPreview, setActiveSheetPreview] = useState<string>('');
+
+  useEffect(() => {
+    if (open) {
+      setSelectedGrade(defaultGrade);
+    }
+  }, [open, defaultGrade]);
 
   const resetState = () => {
     setError('');
@@ -202,7 +212,7 @@ export function ExcelImportModal({
         : {
             id: deckId,
             title: deckTitle.trim() || fileName || 'Bộ từ vựng mới',
-            description: `Nhập từ file ${fileName}`,
+            description: applyDeckGrade(`Nhập từ file ${fileName}`, selectedGrade),
             sourceFileName: fileName,
             vocabCount: allVocab.length,
             grammarCount: allGrammar.length,
@@ -372,13 +382,36 @@ export function ExcelImportModal({
                     )}
                   </div>
                   {deckMode === 'new' ? (
-                    <input
-                      type="text"
-                      value={deckTitle}
-                      onChange={(e) => setDeckTitle(e.target.value)}
-                      placeholder="Tên bộ từ vựng"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#171A26] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500"
-                    />
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={deckTitle}
+                        onChange={(e) => setDeckTitle(e.target.value)}
+                        placeholder="Tên bộ từ vựng"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#171A26] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          Phân loại lớp (THCS):
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {THCS_GRADES.map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => setSelectedGrade(g)}
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                selectedGrade === g
+                                  ? 'bg-violet-600 text-white'
+                                  : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              Lớp {g}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   ) : (
                     <select
                       value={targetDeckId}

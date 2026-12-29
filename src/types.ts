@@ -148,6 +148,7 @@ export interface PlatformLocalState {
   appearance: CustomAppearance;
   musicVolume: number;
   musicLoop: boolean;
+  memberGrade: ThcsGrade | null;
   completedThcsLessons: string[];
   srsMap: Record<string, SrsState>;
   kanjiMastered: string[];
@@ -276,6 +277,7 @@ export interface LeaderboardEntry {
   level: number;
   streakDays: number;
   masteredCount: number;
+  grade: ThcsGrade | null;
   isHidden: boolean;
   isAdminManaged: boolean;
   note: string;
