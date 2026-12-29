@@ -1,7 +1,14 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+
+export const ADMIN_EMAIL = 'tnthienbao230715@gmail.com';
+
+export function isAdminUser(user: User | null | undefined): boolean {
+  if (!user || !user.emailVerified || !user.email) return false;
+  return user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+}
 
 export enum OperationType {
   CREATE = 'create',

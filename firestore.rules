@@ -10,8 +10,49 @@ service cloud.firestore {
     function existing() { return resource.data; }
     function isSignedIn() { return request.auth != null; }
     function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'tnthienbao230715@gmail.com';
+    }
     function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
     function isValidId(id) { return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+
+    function isValidPublicDeck(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 160))
+        && data.vocabCount is int && data.vocabCount >= 0 && data.vocabCount <= 50000
+        && data.grammarCount is int && data.grammarCount >= 0 && data.grammarCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicVocab(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.deckId is string && isValidId(data.deckId)
+        && (!('kanji' in data) || (data.kanji is string && data.kanji.size() <= 120))
+        && (!('hiragana' in data) || (data.hiragana is string && data.hiragana.size() <= 160))
+        && (!('romaji' in data) || (data.romaji is string && data.romaji.size() <= 160))
+        && data.meaning is string && data.meaning.size() <= 400
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 100))
+        && (!('rawIndex' in data) || (data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicGrammar(data) {
+      return data.createdBy is string && isValidId(data.createdBy)
+        && data.deckId is string && isValidId(data.deckId)
+        && data.sheetName is string && data.sheetName.size() <= 80
+        && data.title is string && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 80
+        && (!('headers' in data) || (data.headers is list && data.headers.size() <= 20 && (data.headers.size() == 0 || data.headers[0] is string)))
+        && (!('rowsSerialized' in data) || (data.rowsSerialized is list && data.rowsSerialized.size() <= 120 && (data.rowsSerialized.size() == 0 || data.rowsSerialized[0] is map)))
+        && (!('notes' in data) || (data.notes is list && data.notes.size() <= 30 && (data.notes.size() == 0 || data.notes[0] is string)))
+        && data.rawIndex is int && data.rawIndex >= 0 && data.rawIndex <= 100000
+        && data.createdAt is timestamp;
+    }
 
     function isValidUserProfile(data, userId) {
       return data.ownerId is string && data.ownerId == userId
@@ -24,6 +65,19 @@ service cloud.firestore {
         && data.dailyWordGoal is int && data.dailyWordGoal >= 1 && data.dailyWordGoal <= 200
         && data.dailyXpGoal is int && data.dailyXpGoal >= 10 && data.dailyXpGoal <= 2000
         && data.theme is string && (data.theme == 'light' || data.theme == 'dark')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgress(data, userId, vocabId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.vocabId is string && data.vocabId == vocabId && isValidId(data.vocabId)
+        && data.isMastered is bool
+        && data.isFavorite is bool
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000000
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 1000000
+        && (!('lastReviewedAt' in data) || data.lastReviewedAt == null || data.lastReviewedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -104,6 +158,63 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // =========================================================================
+    // Public Read / Admin-Write Shared Excel Catalog (Zero PII)
+    // =========================================================================
+    match /publicDecks/{deckId} {
+      allow get: if isValidId(deckId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(deckId)
+        && isValidPublicDeck(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'title', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['createdBy', 'title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(deckId)
+        && isValidPublicDeck(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'sourceFileName', 'vocabCount', 'grammarCount', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(deckId);
+    }
+
+    match /publicVocab/{vocabId} {
+      allow get: if isValidId(vocabId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(vocabId)
+        && isValidPublicVocab(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'deckId', 'meaning', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['createdBy', 'deckId', 'kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'rawIndex', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(vocabId)
+        && isValidPublicVocab(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().deckId == existing().deckId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['kanji', 'hiragana', 'romaji', 'meaning', 'note', 'category', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(vocabId);
+    }
+
+    match /publicGrammar/{grammarId} {
+      allow get: if isValidId(grammarId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(grammarId)
+        && isValidPublicGrammar(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll(['createdBy', 'deckId', 'sheetName', 'title', 'category', 'rawIndex', 'createdAt'])
+        && incoming().keys().hasOnly(['createdBy', 'deckId', 'sheetName', 'title', 'category', 'headers', 'rowsSerialized', 'notes', 'rawIndex', 'createdAt'])
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(grammarId);
+    }
+
+    // =========================================================================
+    // Private Per-User Progress & Profile (Strict Owner Isolation)
+    // =========================================================================
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow create: if isVerified() && isOwner(userId) && isValidId(userId)
@@ -118,6 +229,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'xp', 'streakDays', 'longestStreak', 'lastStudyDate', 'dailyWordGoal', 'dailyXpGoal', 'theme', 'updatedAt']);
+
+      match /progress/{vocabId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidProgress(incoming(), userId, vocabId)
+          && incoming().keys().hasAll(['ownerId', 'vocabId', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'vocabId', 'isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId)
+          && isValidProgress(incoming(), userId, vocabId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().vocabId == existing().vocabId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isMastered', 'isFavorite', 'reviewCount', 'correctCount', 'wrongCount', 'lastReviewedAt', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(vocabId);
+      }
 
       match /decks/{deckId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(deckId);

@@ -4,7 +4,9 @@ import {
   Download,
   FileSpreadsheet,
   Save,
+  ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { ACHIEVEMENTS, getLevelTitle } from '../lib/gamification';
@@ -16,6 +18,9 @@ interface ProfileViewProps {
   stats: UserComputedStats;
   decks: VocabDeck[];
   user: User | null;
+  isAdmin: boolean;
+  legacyPrivateCount: number;
+  onMigrateLegacy: () => void;
   onUpdateProfile: (partial: Partial<UserProfile>) => void;
   onOpenAuth: () => void;
   onOpenImport: () => void;
@@ -29,6 +34,9 @@ export function ProfileView({
   stats,
   decks,
   user,
+  isAdmin,
+  legacyPrivateCount,
+  onMigrateLegacy,
   onUpdateProfile,
   onOpenAuth,
   onOpenImport,
@@ -75,6 +83,14 @@ export function ProfileView({
             {user?.email && (
               <p className="text-xs text-sky-600 dark:text-sky-400 mt-0.5">{user.email}</p>
             )}
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
+              {isAdmin && <ShieldCheck className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />}
+              <span>
+                {isAdmin
+                  ? 'Quản trị viên · Toàn quyền chỉnh sửa file Excel online'
+                  : 'Học viên · Chỉ xem file Excel, lưu tiến độ cá nhân'}
+              </span>
+            </p>
           </div>
         </div>
 
@@ -187,18 +203,37 @@ export function ProfileView({
       {/* Deck Manager & Data Backup */}
       <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#171A26] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
-            Quản lý bộ từ vựng ({decks.length})
-          </h3>
+          <div>
+            <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
+              {isAdmin ? `Quản lý bộ từ vựng công khai (${decks.length})` : `Bộ từ vựng của quản trị viên (${decks.length})`}
+            </h3>
+            {!isAdmin && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Chế độ chỉ đọc — chỉ quản trị viên mới có thể thêm, sửa hoặc xóa file Excel.
+              </p>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenImport}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              Nhập thêm Excel
-            </button>
+            {isAdmin && legacyPrivateCount > 0 && (
+              <button
+                type="button"
+                onClick={onMigrateLegacy}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Đăng {legacyPrivateCount} bộ cũ lên công khai
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Nhập thêm Excel
+              </button>
+            )}
             <button
               type="button"
               onClick={onExportBackup}
@@ -212,7 +247,9 @@ export function ProfileView({
 
         {decks.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-slate-400 py-4">
-            Chưa có bộ từ vựng nào. Hãy nhấn &ldquo;Nhập thêm Excel&rdquo; để bắt đầu.
+            {isAdmin
+              ? 'Chưa có bộ từ vựng công khai nào. Hãy nhấn "Nhập thêm Excel" để xuất bản cho mọi người.'
+              : 'Quản trị viên chưa đăng tải bộ từ vựng nào lên hệ thống.'}
           </p>
         ) : (
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -226,14 +263,20 @@ export function ProfileView({
                     {d.vocabCount} từ vựng · {d.grammarCount} mục ngữ pháp · {d.sourceFileName || 'Tự tạo'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void onDeleteDeck(d.id)}
-                  className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
-                  aria-label={`Xóa bộ ${d.title}`}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteDeck(d.id)}
+                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
+                    aria-label={`Xóa bộ ${d.title}`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <span className="text-xs text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
+                    Chỉ xem
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -241,14 +284,14 @@ export function ProfileView({
 
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Xóa toàn bộ dữ liệu đang lưu trên trình duyệt này (LocalStorage).
+            Đặt lại tiến độ học cá nhân đang lưu trên trình duyệt này (không ảnh hưởng dữ liệu Excel của Admin).
           </span>
           <button
             type="button"
             onClick={onResetLocal}
             className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer whitespace-nowrap"
           >
-            Đặt lại dữ liệu cục bộ
+            Đặt lại tiến độ cục bộ
           </button>
         </div>
       </section>

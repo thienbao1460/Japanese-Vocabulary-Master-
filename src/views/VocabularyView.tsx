@@ -22,6 +22,8 @@ import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
 interface VocabularyViewProps {
   decks: VocabDeck[];
   vocab: VocabItem[];
+  isAdmin: boolean;
+  onRefreshPublic: () => void;
   onOpenImport: () => void;
   onToggleMastered: (id: string) => void;
   onToggleFavorite: (id: string) => void;
@@ -46,6 +48,8 @@ const HIRAGANA_GROUPS: Array<{ key: string; label: string; chars: string }> = [
 export function VocabularyView({
   decks,
   vocab,
+  isAdmin,
+  onRefreshPublic,
   onOpenImport,
   onToggleMastered,
   onToggleFavorite,
@@ -232,10 +236,12 @@ export function VocabularyView({
         <EmptyDeckNotice
           title="Chưa có từ vựng nào trong kho học tập"
           description="Hãy nhập file tu_vung_tieng_nhat_nhat_viet.xlsx để tự động tạo bộ Flashcard kèm phát âm tiếng Nhật, bộ lọc và theo dõi tiến độ — hoặc thêm từng từ thủ công."
+          isAdmin={isAdmin}
           onImportClick={onOpenImport}
-          onAddManualClick={openAddModal}
+          onAddManualClick={isAdmin ? openAddModal : undefined}
+          onRefreshClick={onRefreshPublic}
         />
-        {editorOpen && (
+        {isAdmin && editorOpen && (
           <VocabEditorModal
             editingItem={editingItem}
             decks={decks}
@@ -310,14 +316,16 @@ export function VocabularyView({
               Ngẫu nhiên
             </button>
 
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Thêm từ
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm từ
+              </button>
+            )}
           </div>
         </div>
 
@@ -526,14 +534,16 @@ export function VocabularyView({
                     >
                       <Volume2 className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(currentCard)}
-                      className="p-2 rounded-xl bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
-                      aria-label="Chỉnh sửa"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(currentCard)}
+                        className="p-2 rounded-xl bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                        aria-label="Chỉnh sửa"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -673,22 +683,26 @@ export function VocabularyView({
                         >
                           <CheckCircle2 className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          aria-label="Sửa từ"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteVocab(item.id)}
-                          aria-label="Xóa từ"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item)}
+                              aria-label="Sửa từ"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteVocab(item.id)}
+                              aria-label="Xóa từ"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -699,7 +713,7 @@ export function VocabularyView({
         </div>
       )}
 
-      {editorOpen && (
+      {isAdmin && editorOpen && (
         <VocabEditorModal
           editingItem={editingItem}
           decks={decks}

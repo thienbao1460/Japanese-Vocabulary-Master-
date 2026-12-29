@@ -11,6 +11,8 @@ import {
   Menu,
   Moon,
   PenLine,
+  RefreshCw,
+  ShieldCheck,
   Sun,
   UserCircle,
   X,
@@ -28,6 +30,8 @@ interface LayoutShellProps {
   onToggleTheme: () => void;
   onOpenImport: () => void;
   onOpenAuth: () => void;
+  onRefreshPublic: () => void;
+  isAdmin: boolean;
   user: User | null;
   syncing: boolean;
   children: React.ReactNode;
@@ -58,6 +62,8 @@ export function LayoutShell({
   onToggleTheme,
   onOpenImport,
   onOpenAuth,
+  onRefreshPublic,
+  isAdmin,
   user,
   syncing,
   children,
@@ -173,8 +179,17 @@ export function LayoutShell({
             <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
               {user?.displayName || profile.displayName}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {syncing ? 'Đang đồng bộ...' : user ? 'Firebase Cloud' : 'Lưu cục bộ'}
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+              {isAdmin && <ShieldCheck className="w-3 h-3 text-violet-500 shrink-0" />}
+              <span className="truncate">
+                {syncing
+                  ? 'Đang đồng bộ...'
+                  : isAdmin
+                  ? 'Quản trị viên (Admin)'
+                  : user
+                  ? 'Học viên · Chỉ xem'
+                  : 'Khách · Chỉ xem'}
+              </span>
             </div>
           </div>
           <Cloud className="w-4 h-4 text-sky-500 shrink-0" />
@@ -232,12 +247,34 @@ export function LayoutShell({
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={onOpenImport}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onRefreshPublic}
+              disabled={syncing}
+              title="Tải dữ liệu Excel mới nhất từ Admin"
+              aria-label="Làm mới dữ liệu"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Nhập Excel</span>
+              <RefreshCw className={`w-4 h-4 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline">Làm mới</span>
             </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Nhập Excel</span>
+              </button>
+            ) : !user ? (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Cloud className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Đăng nhập</span>
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onToggleTheme}

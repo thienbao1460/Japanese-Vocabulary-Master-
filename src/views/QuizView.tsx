@@ -17,6 +17,8 @@ interface QuizViewProps {
   decks: VocabDeck[];
   vocab: VocabItem[];
   quizzes: QuizResult[];
+  isAdmin: boolean;
+  onRefreshPublic: () => void;
   onOpenImport: () => void;
   onSaveQuizResult: (result: QuizResult) => Promise<void>;
 }
@@ -45,6 +47,8 @@ export function QuizView({
   decks,
   vocab,
   quizzes,
+  isAdmin,
+  onRefreshPublic,
   onOpenImport,
   onSaveQuizResult,
 }: QuizViewProps) {
@@ -236,7 +240,9 @@ export function QuizView({
       <EmptyDeckNotice
         title="Chưa có từ vựng để tạo bài kiểm tra"
         description="Nhập file Excel để tạo đề kiểm tra trắc nghiệm tự động theo số câu, độ khó, thời gian làm bài và chấm điểm trên thang 100."
+        isAdmin={isAdmin}
         onImportClick={onOpenImport}
+        onRefreshClick={onRefreshPublic}
       />
     );
   }

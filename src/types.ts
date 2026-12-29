@@ -51,6 +51,17 @@ export interface VocabItem {
   updatedAt: number;
 }
 
+export interface VocabProgress {
+  vocabId: string;
+  isMastered: boolean;
+  isFavorite: boolean;
+  reviewCount: number;
+  correctCount: number;
+  wrongCount: number;
+  lastReviewedAt: number | null;
+  updatedAt: number;
+}
+
 export interface GrammarSection {
   id: string;
   deckId: string;

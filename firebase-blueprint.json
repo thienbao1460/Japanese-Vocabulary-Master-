@@ -1,5 +1,55 @@
 {
   "entities": {
+    "PublicDeck": {
+      "title": "PublicDeck",
+      "description": "Publicly readable Excel vocabulary and grammar deck managed exclusively by the verified admin. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "sourceFileName": { "type": "string", "maxLength": 160 },
+        "vocabCount": { "type": "integer" },
+        "grammarCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "title", "vocabCount", "grammarCount", "createdAt", "updatedAt"]
+    },
+    "PublicVocabItem": {
+      "title": "PublicVocabItem",
+      "description": "Publicly readable Japanese-Vietnamese vocabulary entry managed exclusively by the verified admin. Contains no per-user progress or PII.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kanji": { "type": "string", "maxLength": 120 },
+        "hiragana": { "type": "string", "maxLength": 160 },
+        "romaji": { "type": "string", "maxLength": 160 },
+        "meaning": { "type": "string", "maxLength": 400 },
+        "note": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 100 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "deckId", "meaning", "createdAt", "updatedAt"]
+    },
+    "PublicGrammarSection": {
+      "title": "PublicGrammarSection",
+      "description": "Publicly readable grammar rules, kana tables, or examples managed exclusively by the verified admin.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sheetName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "rawIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "deckId", "sheetName", "title", "category", "rawIndex", "createdAt"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Private learner profile, XP, streak, daily goals, and UI theme preference.",
@@ -20,9 +70,26 @@
       },
       "required": ["ownerId", "displayName", "xp", "streakDays", "longestStreak", "dailyWordGoal", "dailyXpGoal", "theme", "createdAt", "updatedAt"]
     },
+    "VocabProgress": {
+      "title": "VocabProgress",
+      "description": "Private per-user learning progress for a shared vocabulary entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vocabId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isMastered": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "reviewCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "vocabId", "isMastered", "isFavorite", "reviewCount", "correctCount", "wrongCount", "createdAt", "updatedAt"]
+    },
     "VocabDeck": {
       "title": "VocabDeck",
-      "description": "Metadata for an imported Excel vocabulary and grammar set.",
+      "description": "Legacy private metadata for an imported Excel vocabulary and grammar set.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -38,7 +105,7 @@
     },
     "VocabItem": {
       "title": "VocabItem",
-      "description": "Individual Japanese-Vietnamese vocabulary entry with learning progress.",
+      "description": "Legacy private Japanese-Vietnamese vocabulary entry with learning progress.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -62,7 +129,7 @@
     },
     "GrammarSection": {
       "title": "GrammarSection",
-      "description": "Structured grammar rules, kana tables, or examples imported from Excel.",
+      "description": "Legacy private grammar rules, kana tables, or examples imported from Excel.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -111,21 +178,37 @@
     }
   },
   "firestore": {
+    "/publicDecks/{deckId}": {
+      "schema": { "$ref": "PublicDeck" },
+      "description": "Shared Excel deck catalog readable by all online visitors and writable only by verified admin."
+    },
+    "/publicVocab/{vocabId}": {
+      "schema": { "$ref": "PublicVocabItem" },
+      "description": "Shared Excel vocabulary items readable by all online visitors and writable only by verified admin."
+    },
+    "/publicGrammar/{grammarId}": {
+      "schema": { "$ref": "PublicGrammarSection" },
+      "description": "Shared Excel grammar tables and notes readable by all online visitors and writable only by verified admin."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "UserProfile" },
       "description": "Private learner profile document owned strictly by userId."
     },
+    "/users/{userId}/progress/{vocabId}": {
+      "schema": { "$ref": "VocabProgress" },
+      "description": "Private per-user learning progress per shared vocabId."
+    },
     "/users/{userId}/decks/{deckId}": {
       "schema": { "$ref": "VocabDeck" },
-      "description": "Vocabulary decks owned by userId."
+      "description": "Legacy private vocabulary decks owned by userId (for migration)."
     },
     "/users/{userId}/vocab/{vocabId}": {
       "schema": { "$ref": "VocabItem" },
-      "description": "Vocabulary entries owned by userId."
+      "description": "Legacy private vocabulary entries owned by userId (for migration)."
     },
     "/users/{userId}/grammar/{grammarId}": {
       "schema": { "$ref": "GrammarSection" },
-      "description": "Grammar tables and notes imported from Excel owned by userId."
+      "description": "Legacy private grammar sections owned by userId (for migration)."
     },
     "/users/{userId}/quizzes/{quizId}": {
       "schema": { "$ref": "QuizResult" },

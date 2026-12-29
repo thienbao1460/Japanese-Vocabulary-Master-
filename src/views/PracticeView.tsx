@@ -19,6 +19,8 @@ import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
 
 interface PracticeViewProps {
   vocab: VocabItem[];
+  isAdmin: boolean;
+  onRefreshPublic: () => void;
   onOpenImport: () => void;
   onRecordPracticeAnswer: (vocabId: string, correct: boolean, modeLabel: string, sessionId: string, qIndex: number) => void;
 }
@@ -83,6 +85,8 @@ interface McqQuestion {
 
 export function PracticeView({
   vocab,
+  isAdmin,
+  onRefreshPublic,
   onOpenImport,
   onRecordPracticeAnswer,
 }: PracticeViewProps) {
@@ -253,7 +257,9 @@ export function PracticeView({
       <EmptyDeckNotice
         title="Chưa có từ vựng để luyện tập"
         description="Nhập file Excel tu_vung_tieng_nhat_nhat_viet.xlsx để mở khóa đầy đủ 8 dạng bài tập tương tác (chọn nghĩa, Kanji, Hiragana, Romaji, nghe, điền từ, nối từ, sắp xếp chữ)."
+        isAdmin={isAdmin}
         onImportClick={onOpenImport}
+        onRefreshClick={onRefreshPublic}
       />
     );
   }

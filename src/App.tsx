@@ -8,28 +8,37 @@ import {
   UserProfile,
   VocabDeck,
   VocabItem,
+  VocabProgress,
 } from './types';
 import {
+  ADMIN_EMAIL,
   auth,
   firebaseEnabled,
   googleProvider,
+  isAdminUser,
   testConnection,
 } from './lib/firebase';
 import {
-  clearLocalWorkspace,
+  clearPersonalLocalData,
   createDefaultProfile,
-  deleteDeckCloud,
-  deleteVocabItemCloud,
-  loadCloudWorkspace,
+  deletePublicDeckCloud,
+  deletePublicVocabCloud,
+  loadLegacyPrivateCatalog,
   loadLocalWorkspace,
+  loadPublicCatalog,
+  loadUserCloudData,
+  mergeVocabWithProgress,
+  PublicCatalog,
+  publishDeckToPublic,
+  publishGrammarBatchToPublic,
+  publishLegacyCatalogToPublic,
+  publishVocabBatchToPublic,
   saveActivityCloud,
   saveLocalWorkspace,
   saveQuizResultCloud,
-  syncDeckToCloud,
-  syncGrammarBatchToCloud,
+  saveUserProgressCloud,
   syncProfileToCloud,
-  syncVocabBatchToCloud,
-  updateVocabItemCloud,
+  updatePublicVocabCloud,
 } from './lib/storage';
 import {
   computeUpdatedStreak,
@@ -55,11 +64,17 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [profile, setProfile] = useState<UserProfile>(initialLocal.profile);
   const [decks, setDecks] = useState<VocabDeck[]>(initialLocal.decks);
-  const [vocab, setVocab] = useState<VocabItem[]>(initialLocal.vocab);
+  const [rawVocab, setRawVocab] = useState<VocabItem[]>(initialLocal.vocab);
   const [grammar, setGrammar] = useState<GrammarSection[]>(initialLocal.grammar);
+  const [progressMap, setProgressMap] = useState<Record<string, VocabProgress>>(
+    initialLocal.progressMap
+  );
   const [quizzes, setQuizzes] = useState<QuizResult[]>(initialLocal.quizzes);
   const [activities, setActivities] = useState<ActivityEvent[]>(initialLocal.activities);
   const [awardedKeys, setAwardedKeys] = useState<string[]>(initialLocal.awardedKeys);
+
+  // Admin legacy migration state
+  const [legacyCatalog, setLegacyCatalog] = useState<PublicCatalog | null>(null);
 
   // Modals & UI feedback
   const [importOpen, setImportOpen] = useState(false);
@@ -74,6 +89,14 @@ function MainApp() {
   const hydratedUidRef = useRef<string | null>(null);
   const awardedKeysRef = useRef<Set<string>>(new Set(initialLocal.awardedKeys));
 
+  const isAdmin = useMemo(() => isAdminUser(user), [user]);
+
+  // Combine shared public vocabulary with personal progress map
+  const vocab = useMemo(
+    () => mergeVocabWithProgress(rawVocab, progressMap),
+    [rawVocab, progressMap]
+  );
+
   useEffect(() => {
     awardedKeysRef.current = new Set(awardedKeys);
   }, [awardedKeys]);
@@ -82,8 +105,38 @@ function MainApp() {
     setToast({ text, tone });
     window.setTimeout(() => {
       setToast((curr) => (curr?.text === text ? null : curr));
-    }, 3200);
+    }, 3400);
   }, []);
+
+  // Load shared public Excel catalog (works for BOTH signed-in users & guests)
+  const refreshPublicCatalog = useCallback(
+    async (silent = false) => {
+      if (!firebaseEnabled) return;
+      setSyncing(true);
+      try {
+        const catalog = await loadPublicCatalog();
+        setDecks(catalog.decks);
+        setRawVocab(catalog.vocab);
+        setGrammar(catalog.grammar);
+        if (!silent) {
+          showToast(
+            catalog.decks.length > 0
+              ? `Đã tải ${catalog.decks.length} bộ từ (${catalog.vocab.length} từ vựng) từ máy chủ.`
+              : 'Quản trị viên chưa đăng tải bộ Excel công khai nào.',
+            'info'
+          );
+        }
+      } catch (err) {
+        console.error('Public catalog load error:', err);
+        if (!silent) {
+          showToast('Chưa thể tải dữ liệu trực tuyến; đang dùng bản lưu cục bộ.', 'error');
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [showToast]
+  );
 
   // Sync Tailwind dark class on <html>
   useEffect(() => {
@@ -102,34 +155,47 @@ function MainApp() {
       decks,
       vocab,
       grammar,
+      progressMap,
       quizzes,
       activities,
       awardedKeys,
     });
-  }, [profile, decks, vocab, grammar, quizzes, activities, awardedKeys]);
+  }, [profile, decks, vocab, grammar, progressMap, quizzes, activities, awardedKeys]);
 
-  // Firebase connection test + auth listener
+  // Fetch public catalog immediately on app mount (no login required)
+  useEffect(() => {
+    if (!firebaseEnabled) return;
+    void testConnection();
+    void refreshPublicCatalog(true);
+  }, [refreshPublicCatalog]);
+
+  // Firebase Auth listener for personal progress sync + admin privileges
   useEffect(() => {
     if (!firebaseEnabled || !auth) return;
-    void testConnection();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser && hydratedUidRef.current !== nextUser.uid) {
         hydratedUidRef.current = nextUser.uid;
         setSyncing(true);
         try {
-          const cloud = await loadCloudWorkspace(nextUser.uid);
-          if (cloud) {
-            if (cloud.profile) setProfile(cloud.profile);
-            if (cloud.decks && cloud.decks.length > 0) setDecks(cloud.decks);
-            if (cloud.vocab && cloud.vocab.length > 0) setVocab(cloud.vocab);
-            if (cloud.grammar && cloud.grammar.length > 0) setGrammar(cloud.grammar);
-            if (cloud.quizzes && cloud.quizzes.length > 0) setQuizzes(cloud.quizzes);
-            if (cloud.activities && cloud.activities.length > 0) setActivities(cloud.activities);
-            if (cloud.awardedKeys && cloud.awardedKeys.length > 0) setAwardedKeys(cloud.awardedKeys);
-            showToast('Đã đồng bộ dữ liệu từ Firebase Cloud.', 'success');
+          const [cloudUser, publicCatalog] = await Promise.all([
+            loadUserCloudData(nextUser.uid),
+            loadPublicCatalog(),
+          ]);
+
+          setDecks(publicCatalog.decks);
+          setRawVocab(publicCatalog.vocab);
+          setGrammar(publicCatalog.grammar);
+
+          if (cloudUser) {
+            if (cloudUser.profile) setProfile(cloudUser.profile);
+            if (Object.keys(cloudUser.progressMap).length > 0) {
+              setProgressMap((prev) => ({ ...prev, ...cloudUser.progressMap }));
+            }
+            if (cloudUser.quizzes.length > 0) setQuizzes(cloudUser.quizzes);
+            if (cloudUser.activities.length > 0) setActivities(cloudUser.activities);
+            if (cloudUser.awardedKeys.length > 0) setAwardedKeys(cloudUser.awardedKeys);
           } else {
-            // Seed current local profile into cloud on first login
             const mergedProfile: UserProfile = {
               ...profile,
               displayName:
@@ -140,6 +206,27 @@ function MainApp() {
             setProfile(mergedProfile);
             await syncProfileToCloud(nextUser.uid, mergedProfile);
           }
+
+          // If signed-in user is verified admin, check for old private decks to migrate
+          if (isAdminUser(nextUser)) {
+            const legacy = await loadLegacyPrivateCatalog(nextUser.uid);
+            const publicIds = new Set(publicCatalog.decks.map((d) => d.id));
+            const unmigratedDecks = legacy.decks.filter((d) => !publicIds.has(d.id));
+            if (unmigratedDecks.length > 0) {
+              const keepIds = new Set(unmigratedDecks.map((d) => d.id));
+              setLegacyCatalog({
+                decks: unmigratedDecks,
+                vocab: legacy.vocab.filter((v) => keepIds.has(v.deckId)),
+                grammar: legacy.grammar.filter((g) => keepIds.has(g.deckId)),
+              });
+            } else {
+              setLegacyCatalog(null);
+            }
+            showToast('Đăng nhập thành công với quyền Quản trị viên (Admin).', 'success');
+          } else {
+            setLegacyCatalog(null);
+            showToast('Đã đồng bộ tiến độ học cá nhân.', 'success');
+          }
         } catch (err) {
           console.error('Cloud hydration error:', err);
           showToast('Chưa thể đồng bộ đám mây; đang dùng dữ liệu cục bộ.', 'error');
@@ -148,6 +235,7 @@ function MainApp() {
         }
       } else if (!nextUser) {
         hydratedUidRef.current = null;
+        setLegacyCatalog(null);
       }
     });
     return unsub;
@@ -159,7 +247,7 @@ function MainApp() {
     [profile, vocab, grammar, quizzes, activities]
   );
 
-  // Idempotent XP award helper — guarantees no duplicate XP and no nested setState calls
+  // Idempotent XP award helper
   const awardXp = useCallback(
     (
       type: ActivityEvent['type'],
@@ -216,6 +304,22 @@ function MainApp() {
     [profile, user]
   );
 
+  const requireAdmin = useCallback((): boolean => {
+    if (!isAdmin || !user) {
+      showToast(`Chỉ tài khoản Quản trị viên (${ADMIN_EMAIL}) mới có quyền chỉnh sửa file Excel.`, 'error');
+      return false;
+    }
+    return true;
+  }, [isAdmin, user, showToast]);
+
+  const handleOpenImport = () => {
+    if (!requireAdmin()) {
+      setAuthOpen(true);
+      return;
+    }
+    setImportOpen(true);
+  };
+
   const handleToggleTheme = () => {
     const next: UserProfile = {
       ...profile,
@@ -252,59 +356,96 @@ function MainApp() {
     try {
       await signOut(auth);
       setAuthOpen(false);
-      showToast('Đã đăng xuất. Dữ liệu vẫn lưu cục bộ.', 'info');
+      showToast('Đã đăng xuất. Bạn vẫn có thể xem các bộ từ công khai.', 'info');
     } catch (err) {
       console.error(err);
     }
   };
 
+  const handleMigrateLegacy = async () => {
+    if (!requireAdmin() || !user || !legacyCatalog || legacyCatalog.decks.length === 0) return;
+    setSyncing(true);
+    try {
+      await publishLegacyCatalogToPublic(user.uid, legacyCatalog);
+      await refreshPublicCatalog(true);
+      setLegacyCatalog(null);
+      showToast(`Đã đăng công khai ${legacyCatalog.decks.length} bộ Excel cũ cho mọi người!`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Không thể đăng bộ cũ lên công khai. Vui lòng thử lại.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Admin-only: Import Excel directly into public online catalog
   const handleExcelImport = async (payload: {
     deck: VocabDeck;
     isExistingDeck: boolean;
     vocabItems: VocabItem[];
     grammarSections: GrammarSection[];
   }) => {
+    if (!requireAdmin() || !user) return;
     const { deck, isExistingDeck, vocabItems, grammarSections } = payload;
 
-    setDecks((prev) =>
-      isExistingDeck
-        ? prev.map((d) => (d.id === deck.id ? deck : d))
-        : [deck, ...prev]
-    );
-    if (vocabItems.length > 0) {
-      setVocab((prev) => [...prev, ...vocabItems]);
-    }
-    if (grammarSections.length > 0) {
-      setGrammar((prev) => [...prev, ...grammarSections]);
-    }
+    setSyncing(true);
+    try {
+      await publishDeckToPublic(user.uid, deck);
+      if (vocabItems.length > 0) await publishVocabBatchToPublic(user.uid, vocabItems);
+      if (grammarSections.length > 0) await publishGrammarBatchToPublic(user.uid, grammarSections);
 
-    awardXp(
-      'import',
-      `Nhập file: ${deck.sourceFileName || deck.title}`,
-      25,
-      `import_${deck.id}_${vocabItems.length}_${grammarSections.length}`
-    );
-
-    if (user) {
-      setSyncing(true);
-      try {
-        await syncDeckToCloud(user.uid, deck);
-        if (vocabItems.length > 0) await syncVocabBatchToCloud(user.uid, vocabItems);
-        if (grammarSections.length > 0) await syncGrammarBatchToCloud(user.uid, grammarSections);
-      } catch (err) {
-        console.error(err);
-        showToast('Đã lưu cục bộ, nhưng lỗi khi đồng bộ đám mây.', 'error');
-      } finally {
-        setSyncing(false);
+      setDecks((prev) =>
+        isExistingDeck ? prev.map((d) => (d.id === deck.id ? deck : d)) : [deck, ...prev]
+      );
+      if (vocabItems.length > 0) {
+        setRawVocab((prev) => [...prev, ...vocabItems]);
       }
-    }
+      if (grammarSections.length > 0) {
+        setGrammar((prev) => [...prev, ...grammarSections]);
+      }
 
-    showToast(
-      `Đã nhập ${vocabItems.length} từ vựng và ${grammarSections.length} mục ngữ pháp!`,
-      'success'
-    );
-    if (vocabItems.length > 0) setActiveTab('vocabulary');
-    else if (grammarSections.length > 0) setActiveTab('grammar');
+      awardXp(
+        'import',
+        `Đăng file Excel: ${deck.sourceFileName || deck.title}`,
+        25,
+        `import_${deck.id}_${vocabItems.length}_${grammarSections.length}`
+      );
+
+      showToast(
+        `Đã đăng công khai ${vocabItems.length} từ vựng và ${grammarSections.length} mục ngữ pháp!`,
+        'success'
+      );
+      if (vocabItems.length > 0) setActiveTab('vocabulary');
+      else if (grammarSections.length > 0) setActiveTab('grammar');
+    } catch (err) {
+      console.error(err);
+      showToast('Lỗi khi xuất bản file Excel lên máy chủ. Vui lòng kiểm tra quyền Admin.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Personal progress updater (available to ALL learners & admin)
+  const updateProgressForVocab = (
+    vocabId: string,
+    updater: (prev: VocabProgress) => VocabProgress
+  ) => {
+    const now = Date.now();
+    const existingProg: VocabProgress = progressMap[vocabId] ?? {
+      vocabId,
+      isMastered: false,
+      isFavorite: false,
+      reviewCount: 0,
+      correctCount: 0,
+      wrongCount: 0,
+      lastReviewedAt: null,
+      updatedAt: now,
+    };
+    const nextProg = updater(existingProg);
+    setProgressMap((prev) => ({ ...prev, [vocabId]: nextProg }));
+    if (user) {
+      void saveUserProgressCloud(user.uid, nextProg).catch((e) => console.error(e));
+    }
   };
 
   const handleToggleMastered = (id: string) => {
@@ -312,14 +453,13 @@ function MainApp() {
     if (!item) return;
     const nextMastered = !item.isMastered;
     const now = Date.now();
-    const updated: VocabItem = {
-      ...item,
+    updateProgressForVocab(id, (prev) => ({
+      ...prev,
       isMastered: nextMastered,
+      reviewCount: prev.reviewCount + 1,
       lastReviewedAt: now,
-      reviewCount: item.reviewCount + 1,
       updatedAt: now,
-    };
-    setVocab((prev) => prev.map((v) => (v.id === id ? updated : v)));
+    }));
     if (nextMastered) {
       awardXp(
         'vocab_master',
@@ -328,19 +468,17 @@ function MainApp() {
         `master_${item.id}`
       );
     }
-    if (user) void updateVocabItemCloud(user.uid, updated).catch((e) => console.error(e));
   };
 
   const handleToggleFavorite = (id: string) => {
     const item = vocab.find((v) => v.id === id);
     if (!item) return;
-    const updated: VocabItem = {
-      ...item,
-      isFavorite: !item.isFavorite,
-      updatedAt: Date.now(),
-    };
-    setVocab((prev) => prev.map((v) => (v.id === id ? updated : v)));
-    if (user) void updateVocabItemCloud(user.uid, updated).catch((e) => console.error(e));
+    const now = Date.now();
+    updateProgressForVocab(id, (prev) => ({
+      ...prev,
+      isFavorite: !prev.isFavorite,
+      updatedAt: now,
+    }));
   };
 
   const handleMarkReviewed = (id: string) => {
@@ -355,10 +493,12 @@ function MainApp() {
     );
   };
 
+  // Admin-only: Add or Edit shared vocabulary
   const handleAddOrEditVocab = async (input: Partial<VocabItem> & { deckId: string }) => {
+    if (!requireAdmin() || !user) return;
     const now = Date.now();
     if (input.id) {
-      const existingItem = vocab.find((v) => v.id === input.id);
+      const existingItem = rawVocab.find((v) => v.id === input.id);
       if (!existingItem) return;
       const updatedItem: VocabItem = {
         ...existingItem,
@@ -370,35 +510,38 @@ function MainApp() {
         category: input.category ?? existingItem.category,
         updatedAt: now,
       };
-      setVocab((prev) => prev.map((item) => (item.id === input.id ? updatedItem : item)));
-      if (user) {
-        await updateVocabItemCloud(user.uid, updatedItem).catch((e) => console.error(e));
+      try {
+        await updatePublicVocabCloud(updatedItem);
+        setRawVocab((prev) => prev.map((item) => (item.id === input.id ? updatedItem : item)));
+        showToast('Đã cập nhật từ vựng công khai.', 'success');
+      } catch (e) {
+        console.error(e);
+        showToast('Lỗi khi cập nhật từ vựng.', 'error');
       }
-      showToast('Đã cập nhật từ vựng.', 'success');
       return;
     }
 
     let deckId = input.deckId;
-    if (!decks.some((d) => d.id === deckId)) {
-      const newDeck: VocabDeck = {
+    let targetDeck = decks.find((d) => d.id === deckId);
+    const isNewDeck = !targetDeck;
+    if (!targetDeck) {
+      targetDeck = {
         id: deckId || `deck_${now.toString(36)}`,
         title: 'Từ vựng tự thêm',
-        description: 'Bộ từ vựng tạo thủ công',
+        description: 'Bộ từ vựng do Admin tạo',
         sourceFileName: 'Thủ công',
         vocabCount: 1,
         grammarCount: 0,
         createdAt: now,
         updatedAt: now,
       };
-      deckId = newDeck.id;
-      setDecks((prev) => [newDeck, ...prev]);
-      if (user) void syncDeckToCloud(user.uid, newDeck).catch((e) => console.error(e));
+      deckId = targetDeck.id;
     } else {
-      setDecks((prev) =>
-        prev.map((d) =>
-          d.id === deckId ? { ...d, vocabCount: d.vocabCount + 1, updatedAt: now } : d
-        )
-      );
+      targetDeck = {
+        ...targetDeck,
+        vocabCount: targetDeck.vocabCount + 1,
+        updatedAt: now,
+      };
     }
 
     const newItem: VocabItem = {
@@ -410,7 +553,7 @@ function MainApp() {
       meaning: (input.meaning ?? '').trim(),
       note: (input.note ?? '').trim(),
       category: (input.category ?? '').trim() || 'Chung',
-      rawIndex: vocab.length + 1,
+      rawIndex: rawVocab.length + 1,
       isMastered: false,
       isFavorite: false,
       reviewCount: 0,
@@ -421,24 +564,43 @@ function MainApp() {
       updatedAt: now,
     };
 
-    setVocab((prev) => [...prev, newItem]);
-    if (user) void syncVocabBatchToCloud(user.uid, [newItem]).catch((e) => console.error(e));
-    showToast('Đã thêm từ vựng mới.', 'success');
+    try {
+      await publishDeckToPublic(user.uid, targetDeck);
+      await publishVocabBatchToPublic(user.uid, [newItem]);
+      setDecks((prev) =>
+        isNewDeck ? [targetDeck!, ...prev] : prev.map((d) => (d.id === deckId ? targetDeck! : d))
+      );
+      setRawVocab((prev) => [...prev, newItem]);
+      showToast('Đã thêm từ vựng mới lên hệ thống công khai.', 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Lỗi khi thêm từ vựng.', 'error');
+    }
   };
 
+  // Admin-only: Delete shared vocabulary
   const handleDeleteVocab = async (id: string) => {
-    const target = vocab.find((v) => v.id === id);
+    if (!requireAdmin()) return;
+    const target = rawVocab.find((v) => v.id === id);
     if (!target) return;
-    setVocab((prev) => prev.filter((v) => v.id !== id));
-    setDecks((prev) =>
-      prev.map((d) =>
-        d.id === target.deckId
-          ? { ...d, vocabCount: Math.max(0, d.vocabCount - 1), updatedAt: Date.now() }
-          : d
-      )
-    );
-    if (user) void deleteVocabItemCloud(user.uid, id).catch((e) => console.error(e));
-    showToast('Đã xóa từ vựng.', 'info');
+    try {
+      await deletePublicVocabCloud(id);
+      setRawVocab((prev) => prev.filter((v) => v.id !== id));
+      const nextDeck = decks.find((d) => d.id === target.deckId);
+      if (nextDeck && user) {
+        const updatedDeck: VocabDeck = {
+          ...nextDeck,
+          vocabCount: Math.max(0, nextDeck.vocabCount - 1),
+          updatedAt: Date.now(),
+        };
+        setDecks((prev) => prev.map((d) => (d.id === updatedDeck.id ? updatedDeck : d)));
+        void publishDeckToPublic(user.uid, updatedDeck).catch((e) => console.error(e));
+      }
+      showToast('Đã xóa từ vựng khỏi hệ thống công khai.', 'info');
+    } catch (e) {
+      console.error(e);
+      showToast('Lỗi khi xóa từ vựng.', 'error');
+    }
   };
 
   const handleRecordPracticeAnswer = (
@@ -448,20 +610,15 @@ function MainApp() {
     sessionId: string,
     qIndex: number
   ) => {
-    const target = vocab.find((v) => v.id === vocabId);
-    if (target) {
-      const now = Date.now();
-      const updated: VocabItem = {
-        ...target,
-        reviewCount: target.reviewCount + 1,
-        correctCount: target.correctCount + (correct ? 1 : 0),
-        wrongCount: target.wrongCount + (correct ? 0 : 1),
-        lastReviewedAt: now,
-        updatedAt: now,
-      };
-      setVocab((prev) => prev.map((v) => (v.id === vocabId ? updated : v)));
-      if (user) void updateVocabItemCloud(user.uid, updated).catch((e) => console.error(e));
-    }
+    const now = Date.now();
+    updateProgressForVocab(vocabId, (prev) => ({
+      ...prev,
+      reviewCount: prev.reviewCount + 1,
+      correctCount: prev.correctCount + (correct ? 1 : 0),
+      wrongCount: prev.wrongCount + (correct ? 0 : 1),
+      lastReviewedAt: now,
+      updatedAt: now,
+    }));
     if (correct) {
       awardXp('practice', `Luyện ${modeLabel}`, 5, `prac_${sessionId}_${qIndex}_${vocabId}`);
     }
@@ -476,16 +633,21 @@ function MainApp() {
     }
   };
 
+  // Admin-only: Delete shared deck
   const handleDeleteDeck = async (deckId: string) => {
-    const vIds = vocab.filter((v) => v.deckId === deckId).map((v) => v.id);
+    if (!requireAdmin()) return;
+    const vIds = rawVocab.filter((v) => v.deckId === deckId).map((v) => v.id);
     const gIds = grammar.filter((g) => g.deckId === deckId).map((g) => g.id);
-    setDecks((prev) => prev.filter((d) => d.id !== deckId));
-    setVocab((prev) => prev.filter((v) => v.deckId !== deckId));
-    setGrammar((prev) => prev.filter((g) => g.deckId !== deckId));
-    if (user) {
-      await deleteDeckCloud(user.uid, deckId, vIds, gIds).catch((e) => console.error(e));
+    try {
+      await deletePublicDeckCloud(deckId, vIds, gIds);
+      setDecks((prev) => prev.filter((d) => d.id !== deckId));
+      setRawVocab((prev) => prev.filter((v) => v.deckId !== deckId));
+      setGrammar((prev) => prev.filter((g) => g.deckId !== deckId));
+      showToast('Đã xóa bộ dữ liệu công khai.', 'info');
+    } catch (e) {
+      console.error(e);
+      showToast('Lỗi khi xóa bộ dữ liệu.', 'error');
     }
-    showToast('Đã xóa bộ dữ liệu.', 'info');
   };
 
   const handleExportBackup = () => {
@@ -502,17 +664,17 @@ function MainApp() {
   };
 
   const handleResetLocal = () => {
-    clearLocalWorkspace();
+    clearPersonalLocalData();
     awardedKeysRef.current.clear();
     setProfile(createDefaultProfile());
-    setDecks([]);
-    setVocab([]);
-    setGrammar([]);
+    setProgressMap({});
     setQuizzes([]);
     setActivities([]);
     setAwardedKeys([]);
-    showToast('Đã đặt lại dữ liệu cục bộ.', 'info');
+    showToast('Đã đặt lại tiến độ học cá nhân trên trình duyệt này.', 'info');
   };
+
+  const legacyPrivateCount = legacyCatalog?.decks.length ?? 0;
 
   return (
     <LayoutShell
@@ -522,8 +684,10 @@ function MainApp() {
       stats={stats}
       theme={profile.theme}
       onToggleTheme={handleToggleTheme}
-      onOpenImport={() => setImportOpen(true)}
+      onOpenImport={handleOpenImport}
       onOpenAuth={() => setAuthOpen(true)}
+      onRefreshPublic={() => void refreshPublicCatalog(false)}
+      isAdmin={isAdmin}
       user={user}
       syncing={syncing}
     >
@@ -534,8 +698,12 @@ function MainApp() {
           decks={decks}
           quizzes={quizzes}
           activities={activities}
+          isAdmin={isAdmin}
+          legacyPrivateCount={legacyPrivateCount}
+          onMigrateLegacy={() => void handleMigrateLegacy()}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
           onNavigate={setActiveTab}
-          onOpenImport={() => setImportOpen(true)}
+          onOpenImport={handleOpenImport}
         />
       )}
 
@@ -543,7 +711,9 @@ function MainApp() {
         <VocabularyView
           decks={decks}
           vocab={vocab}
-          onOpenImport={() => setImportOpen(true)}
+          isAdmin={isAdmin}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onOpenImport={handleOpenImport}
           onToggleMastered={handleToggleMastered}
           onToggleFavorite={handleToggleFavorite}
           onMarkReviewed={handleMarkReviewed}
@@ -555,7 +725,9 @@ function MainApp() {
       {activeTab === 'practice' && (
         <PracticeView
           vocab={vocab}
-          onOpenImport={() => setImportOpen(true)}
+          isAdmin={isAdmin}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onOpenImport={handleOpenImport}
           onRecordPracticeAnswer={handleRecordPracticeAnswer}
         />
       )}
@@ -565,7 +737,9 @@ function MainApp() {
           decks={decks}
           vocab={vocab}
           quizzes={quizzes}
-          onOpenImport={() => setImportOpen(true)}
+          isAdmin={isAdmin}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onOpenImport={handleOpenImport}
           onSaveQuizResult={handleSaveQuizResult}
         />
       )}
@@ -573,7 +747,9 @@ function MainApp() {
       {activeTab === 'grammar' && (
         <GrammarView
           grammar={grammar}
-          onOpenImport={() => setImportOpen(true)}
+          isAdmin={isAdmin}
+          onRefreshPublic={() => void refreshPublicCatalog(false)}
+          onOpenImport={handleOpenImport}
           onAwardGrammarXp={(dedupeKey, title, xp) => awardXp('practice', title, xp, dedupeKey)}
         />
       )}
@@ -590,25 +766,31 @@ function MainApp() {
           stats={stats}
           decks={decks}
           user={user}
+          isAdmin={isAdmin}
+          legacyPrivateCount={legacyPrivateCount}
+          onMigrateLegacy={() => void handleMigrateLegacy()}
           onUpdateProfile={handleUpdateProfile}
           onOpenAuth={() => setAuthOpen(true)}
-          onOpenImport={() => setImportOpen(true)}
+          onOpenImport={handleOpenImport}
           onDeleteDeck={handleDeleteDeck}
           onExportBackup={handleExportBackup}
           onResetLocal={handleResetLocal}
         />
       )}
 
-      <ExcelImportModal
-        open={importOpen}
-        existingDecks={decks}
-        onClose={() => setImportOpen(false)}
-        onImport={handleExcelImport}
-      />
+      {isAdmin && (
+        <ExcelImportModal
+          open={importOpen}
+          existingDecks={decks}
+          onClose={() => setImportOpen(false)}
+          onImport={handleExcelImport}
+        />
+      )}
 
       <AuthModal
         open={authOpen}
         user={user}
+        isAdmin={isAdmin}
         firebaseEnabled={firebaseEnabled}
         loading={authLoading}
         error={authError}

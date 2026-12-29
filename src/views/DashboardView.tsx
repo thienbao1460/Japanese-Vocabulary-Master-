@@ -35,6 +35,10 @@ interface DashboardViewProps {
   decks: VocabDeck[];
   quizzes: QuizResult[];
   activities: ActivityEvent[];
+  isAdmin: boolean;
+  legacyPrivateCount: number;
+  onMigrateLegacy: () => void;
+  onRefreshPublic: () => void;
   onNavigate: (tab: AppTab) => void;
   onOpenImport: () => void;
 }
@@ -54,6 +58,10 @@ export function DashboardView({
   decks,
   quizzes,
   activities,
+  isAdmin,
+  legacyPrivateCount,
+  onMigrateLegacy,
+  onRefreshPublic,
   onNavigate,
   onOpenImport,
 }: DashboardViewProps) {
@@ -109,13 +117,31 @@ export function DashboardView({
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight [text-wrap:balance] mb-3">
               {stats.totalVocab > 0
                 ? 'Hôm nay bạn muốn chinh phục những từ tiếng Nhật nào?'
-                : 'Sẵn sàng nhập bộ từ vựng từ file Excel của bạn'}
+                : isAdmin
+                ? 'Sẵn sàng đăng tải bộ từ vựng Excel lên web'
+                : 'Đang chờ quản trị viên cập nhật bộ từ vựng'}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
               {stats.totalVocab > 0
                 ? `Bạn đã ghi nhớ ${stats.masteredCount}/${stats.totalVocab} từ (${stats.completionRate}%). Mục tiêu hôm nay: học ${profile.dailyWordGoal} từ và đạt ${profile.dailyXpGoal} XP.`
-                : 'Tải lên file tu_vung_tieng_nhat_nhat_viet.xlsx để tự động trích xuất toàn bộ sheet Từ vựng và Ngữ pháp — giữ nguyên 100% dữ liệu gốc.'}
+                : isAdmin
+                ? 'Tải lên file Excel để chia sẻ công khai toàn bộ sheet Từ vựng và Ngữ pháp cho mọi người học trực tuyến.'
+                : 'Toàn bộ bộ từ vựng và ngữ pháp do quản trị viên đăng tải sẽ hiển thị ở đây ở chế độ chỉ đọc để bạn tự do luyện tập.'}
             </p>
+            {isAdmin && legacyPrivateCount > 0 && (
+              <div className="mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                <span>
+                  Phát hiện <strong>{legacyPrivateCount} bộ Excel cũ</strong> đang ở chế độ riêng tư. Xuất bản để mọi người đều xem được?
+                </span>
+                <button
+                  type="button"
+                  onClick={onMigrateLegacy}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Đăng công khai ngay
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="space-y-4">
@@ -179,14 +205,24 @@ export function DashboardView({
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={onOpenImport}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    Nhập file Excel ngay
-                  </button>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={onOpenImport}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      Nhập file Excel ngay
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onRefreshPublic}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Tải lại dữ liệu mới nhất
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onNavigate('tutor')}
@@ -307,15 +343,27 @@ export function DashboardView({
           {recentActivities.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
               <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
-                Chưa có hoạt động học tập nào. Hãy nhập file Excel và bắt đầu bài học đầu tiên!
+                {isAdmin
+                  ? 'Chưa có hoạt động học tập nào. Hãy nhập file Excel và bắt đầu bài học đầu tiên!'
+                  : 'Chưa có hoạt động học tập nào. Chọn một bộ từ vựng để bắt đầu ghi nhớ!'}
               </p>
-              <button
-                type="button"
-                onClick={onOpenImport}
-                className="text-xs font-semibold text-violet-600 dark:text-violet-300 hover:underline cursor-pointer"
-              >
-                Nhập bộ từ vựng
-              </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  className="text-xs font-semibold text-violet-600 dark:text-violet-300 hover:underline cursor-pointer"
+                >
+                  Nhập bộ từ vựng
+                </button>
+              ) : stats.totalVocab > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('vocabulary')}
+                  className="text-xs font-semibold text-violet-600 dark:text-violet-300 hover:underline cursor-pointer"
+                >
+                  Bắt đầu học từ vựng
+                </button>
+              ) : null}
             </div>
           ) : (
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">

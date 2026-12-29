@@ -1,9 +1,11 @@
 import { Cloud, Loader2, LogOut, ShieldCheck, X } from 'lucide-react';
 import { User } from 'firebase/auth';
+import { ADMIN_EMAIL } from '../lib/firebase';
 
 interface AuthModalProps {
   open: boolean;
   user: User | null;
+  isAdmin: boolean;
   firebaseEnabled: boolean;
   loading: boolean;
   error: string;
@@ -15,6 +17,7 @@ interface AuthModalProps {
 export function AuthModal({
   open,
   user,
+  isAdmin,
   firebaseEnabled,
   loading,
   error,
@@ -34,10 +37,10 @@ export function AuthModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Đồng bộ đám mây Firebase
+                Tài khoản & Đồng bộ Online
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tùy chọn · Dữ liệu vẫn luôn lưu cục bộ
+                Lưu tiến độ học cá nhân trên đám mây
               </p>
             </div>
           </div>
@@ -81,9 +84,13 @@ export function AuthModal({
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Tiến độ, điểm kiểm tra và từ yêu thích đang được đồng bộ với Firestore.</span>
+            <div className="flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {isAdmin
+                  ? 'Bạn đang đăng nhập với quyền Quản trị viên (Admin). Bạn có toàn quyền tải lên, chỉnh sửa và xóa các file Excel chia sẻ công khai.'
+                  : 'Bạn đang ở chế độ Học viên. Bạn xem và học toàn bộ bộ từ Excel của Admin, còn tiến độ học cá nhân được đồng bộ riêng cho tài khoản của bạn.'}
+              </span>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -105,9 +112,14 @@ export function AuthModal({
           </div>
         ) : (
           <div className="space-y-5">
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Đăng nhập bằng Google để tự động lưu bộ từ vựng, lịch sử kiểm tra, từ yêu thích và chuỗi ngày học lên Firestore, giúp đồng bộ xuyên suốt giữa nhiều thiết bị.
-            </p>
+            <div className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                Mọi người đều có thể xem và học miễn phí toàn bộ file Excel do quản trị viên đăng tải.
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Đăng nhập Google để đồng bộ tiến độ cá nhân (từ đã thuộc, yêu thích, điểm kiểm tra, chuỗi ngày học). Chỉ tài khoản quản trị (<span className="font-mono-num">{ADMIN_EMAIL}</span>) mới có quyền chỉnh sửa dữ liệu Excel.
+              </p>
+            </div>
             {!firebaseEnabled && (
               <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
                 Firebase chưa được cấu hình. Ứng dụng đang hoạt động ổn định với LocalStorage.
@@ -119,7 +131,7 @@ export function AuthModal({
                 onClick={onClose}
                 className="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                Dùng LocalStorage
+                Xem với tư cách khách
               </button>
               <button
                 type="button"

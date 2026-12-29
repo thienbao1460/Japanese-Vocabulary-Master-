@@ -6,6 +6,8 @@ import { EmptyDeckNotice } from '../components/EmptyDeckNotice';
 
 interface GrammarViewProps {
   grammar: GrammarSection[];
+  isAdmin: boolean;
+  onRefreshPublic: () => void;
   onOpenImport: () => void;
   onAwardGrammarXp: (dedupeKey: string, title: string, xp: number) => void;
 }
@@ -70,7 +72,7 @@ function buildGrammarQuiz(sections: GrammarSection[]): GrammarQuestion[] {
   });
 }
 
-export function GrammarView({ grammar, onOpenImport, onAwardGrammarXp }: GrammarViewProps) {
+export function GrammarView({ grammar, isAdmin, onRefreshPublic, onOpenImport, onAwardGrammarXp }: GrammarViewProps) {
   const [subTab, setSubTab] = useState<'learn' | 'practice'>('learn');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -115,7 +117,9 @@ export function GrammarView({ grammar, onOpenImport, onAwardGrammarXp }: Grammar
       <EmptyDeckNotice
         title="Chưa có dữ liệu sheet Ngữ pháp"
         description="Ứng dụng tuyệt đối không tự bịa quy tắc ngữ pháp ngoài file của bạn. Hãy nhập file tu_vung_tieng_nhat_nhat_viet.xlsx để hiển thị đầy đủ bảng chữ cái, quy tắc phát âm, ví dụ và bài luyện tập ngữ pháp."
+        isAdmin={isAdmin}
         onImportClick={onOpenImport}
+        onRefreshClick={onRefreshPublic}
       />
     );
   }
