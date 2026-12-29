@@ -153,7 +153,7 @@ export function LeaderboardView({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-medium text-violet-600 dark:text-violet-300">
             <Trophy className="w-4 h-4 shrink-0" />
-            <span>Bảng xếp hạng học viên trực tuyến</span>
+            <span>Bảng xếp hạng học viên · THCS Bình Thắng</span>
           </div>
           <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
             {rankedPublic.length > 0

@@ -1,17 +1,23 @@
 export type AppTab =
   | 'dashboard'
-  | 'vocabulary'
+  | 'learning_map'
   | 'middle_school'
+  | 'vocabulary'
+  | 'dictionary'
   | 'kanji'
   | 'grammar'
-  | 'practice'
-  | 'quiz'
-  | 'jlpt'
   | 'listening'
+  | 'practice'
+  | 'arena'
+  | 'quiz'
+  | 'competitions'
+  | 'jlpt'
   | 'tutor'
+  | 'analytics'
   | 'culture'
   | 'notebook'
   | 'leaderboard'
+  | 'shop'
   | 'achievements'
   | 'profile';
 
@@ -141,6 +147,157 @@ export interface VocabCollection {
   createdAt: number;
 }
 
+export type ArenaCategory =
+  | 'vocabulary'
+  | 'grammar'
+  | 'kanji'
+  | 'reading'
+  | 'listening'
+  | 'translation'
+  | 'sentence'
+  | 'error_detection'
+  | 'kana'
+  | 'conversation';
+
+export type ArenaDifficulty =
+  | 'Beginner'
+  | 'Easy'
+  | 'Medium'
+  | 'Hard'
+  | 'Very Hard'
+  | 'Olympiad Challenge';
+
+export type ArenaQuestionType = 'mcq' | 'fill_blank' | 'arrange' | 'translation';
+
+export type ArenaVerdict =
+  | 'Accepted'
+  | 'Partially Correct'
+  | 'Wrong Answer'
+  | 'Time Limit Exceeded';
+
+export interface ArenaQuestion {
+  id: string;
+  type: ArenaQuestionType;
+  prompt: string;
+  passage?: string;
+  audioText?: string;
+  options?: string[];
+  tokens?: string[];
+  correctAnswer: string;
+  acceptedAnswers?: string[];
+  keywords?: string[];
+  explanation: string;
+}
+
+export interface ArenaProblem {
+  id: string;
+  title: string;
+  description: string;
+  jlpt: JlptLevel;
+  topic: string;
+  category: ArenaCategory;
+  difficulty: ArenaDifficulty;
+  timeLimitSeconds: number;
+  maxScore: number;
+  hints: string[];
+  explanation: string;
+  questions: ArenaQuestion[];
+  sourceLabel?: string;
+}
+
+export interface ArenaSubmission {
+  id: string;
+  problemId: string;
+  problemTitle: string;
+  category: ArenaCategory;
+  difficulty: ArenaDifficulty;
+  jlpt: JlptLevel;
+  verdict: ArenaVerdict;
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  totalQuestions: number;
+  checkTimeMs: number;
+  durationSeconds: number;
+  answers: Record<string, string>;
+  feedback: string;
+  createdAt: number;
+}
+
+export type CompetitionMode =
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'speed'
+  | 'vocab_champ'
+  | 'kanji_champ'
+  | 'grammar_champ'
+  | 'reading_champ'
+  | 'listening_champ'
+  | 'jlpt_mock';
+
+export interface CompetitionRecord {
+  id: string;
+  mode: CompetitionMode;
+  title: string;
+  roundName: string;
+  difficulty: DifficultyLevel;
+  totalQuestions: number;
+  correctCount: number;
+  score: number;
+  durationSeconds: number;
+  coinsEarned: number;
+  xpEarned: number;
+  createdAt: number;
+}
+
+export interface DictionaryEntry {
+  id: string;
+  word: string;
+  reading: string;
+  romaji: string;
+  meaningVi: string;
+  meaningEn: string;
+  partOfSpeech: string;
+  jlpt: JlptLevel;
+  exampleJp: string;
+  exampleVi: string;
+  synonyms?: string[];
+  antonyms?: string[];
+  related?: string[];
+  source?: 'builtin' | 'excel' | 'kanji';
+}
+
+export interface ShopItem {
+  id: string;
+  type: 'title' | 'frame' | 'theme';
+  name: string;
+  description: string;
+  costCoins: number;
+  costGems: number;
+  previewValue: string;
+}
+
+export interface ThcsExerciseWrongItem {
+  question: string;
+  userAnswer: string;
+  correctAnswer: string;
+  reading?: string;
+}
+
+export interface ThcsExerciseRecord {
+  id: string;
+  grade: ThcsGrade;
+  direction: 'jp-to-vi' | 'vi-to-jp';
+  mode: 'mcq' | 'fill';
+  score: number;
+  correctCount: number;
+  totalQuestions: number;
+  durationSeconds: number;
+  wrongItems: ThcsExerciseWrongItem[];
+  createdAt: number;
+}
+
 export interface PlatformLocalState {
   themePreset: ThemePreset;
   targetJlpt: JlptLevel;
@@ -148,8 +305,24 @@ export interface PlatformLocalState {
   appearance: CustomAppearance;
   musicVolume: number;
   musicLoop: boolean;
+  soundMuted: boolean;
   memberGrade: ThcsGrade | null;
+  coins: number;
+  gems: number;
+  ownedShopItems: string[];
+  equippedTitle: string | null;
+  equippedFrame: string | null;
+  completedMapNodes: string[];
+  arenaSubmissions: ArenaSubmission[];
+  competitionHistory: CompetitionRecord[];
+  dictHistory: string[];
+  dictFavorites: string[];
   completedThcsLessons: string[];
+  thcsLearnedWords: string[];
+  thcsBookmarkedWords: string[];
+  thcsExerciseHistory: ThcsExerciseRecord[];
+  kanaMastered: string[];
+  thcsStudySecondsByGrade: Record<ThcsGrade, number>;
   srsMap: Record<string, SrsState>;
   kanjiMastered: string[];
   kanjiBookmarks: string[];

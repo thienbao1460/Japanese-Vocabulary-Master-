@@ -193,8 +193,8 @@ export function ProfileView({
                 {isAdmin && <ShieldCheck className="w-3.5 h-3.5 theme-accent-text shrink-0" />}
                 <span>
                   {isAdmin
-                    ? 'Quản trị viên · Toàn quyền chỉnh sửa file Excel online'
-                    : 'Học viên · Chỉ xem file Excel, lưu tiến độ cá nhân'}
+                    ? 'Quản trị viên · THCS Bình Thắng · Toàn quyền file Excel'
+                    : 'Học viên · THCS Bình Thắng · Lưu tiến độ cá nhân'}
                 </span>
               </p>
             </div>

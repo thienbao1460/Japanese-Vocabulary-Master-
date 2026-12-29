@@ -37,10 +37,10 @@ export function AuthModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Tài khoản & Đồng bộ Online
+                THCS Bình Thắng · Đồng bộ Online
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lưu tiến độ học cá nhân trên đám mây
+                Đăng nhập tài khoản học viên để lưu tiến độ học tập
               </p>
             </div>
           </div>
@@ -88,8 +88,8 @@ export function AuthModal({
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
                 {isAdmin
-                  ? 'Bạn đang đăng nhập với quyền Quản trị viên (Admin). Bạn có toàn quyền tải lên, chỉnh sửa và xóa các file Excel chia sẻ công khai.'
-                  : 'Bạn đang ở chế độ Học viên. Bạn xem và học toàn bộ bộ từ Excel của Admin, còn tiến độ học cá nhân được đồng bộ riêng cho tài khoản của bạn.'}
+                  ? 'Bạn đang đăng nhập với quyền Quản trị viên (Admin) trường THCS Bình Thắng. Bạn có toàn quyền tải lên, chỉnh sửa và xóa các file Excel chia sẻ công khai.'
+                  : 'Bạn đang ở chế độ Học viên trường THCS Bình Thắng. Bạn xem và học toàn bộ bộ từ Excel của Admin, còn tiến độ học cá nhân được đồng bộ riêng cho tài khoản của bạn.'}
               </span>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -114,7 +114,7 @@ export function AuthModal({
           <div className="space-y-5">
             <div className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               <p>
-                Mọi người đều có thể xem và học miễn phí toàn bộ file Excel do quản trị viên đăng tải.
+                Học sinh trường <strong>THCS Bình Thắng</strong> có thể xem và học miễn phí toàn bộ bài học, từ vựng và ngữ pháp do quản trị viên đăng tải.
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Đăng nhập Google để đồng bộ tiến độ cá nhân (từ đã thuộc, yêu thích, điểm kiểm tra, chuỗi ngày học). Chỉ tài khoản quản trị (<span className="font-mono-num">{ADMIN_EMAIL}</span>) mới có quyền chỉnh sửa dữ liệu Excel.

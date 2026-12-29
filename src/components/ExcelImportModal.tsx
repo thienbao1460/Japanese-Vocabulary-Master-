@@ -392,7 +392,7 @@ export function ExcelImportModal({
                       />
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          Phân loại lớp (THCS):
+                          Phân loại lớp (THCS Bình Thắng):
                         </span>
                         <div className="flex items-center gap-1">
                           {THCS_GRADES.map((g) => (

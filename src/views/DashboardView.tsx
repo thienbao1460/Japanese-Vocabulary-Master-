@@ -182,8 +182,8 @@ export function DashboardView({
       <section className="rounded-2xl border theme-surface overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div>
-            <p className="text-xs font-medium theme-accent-text mb-2">
-              {getGreeting()}, {profile.displayName} · Cấp độ {stats.level} ({getLevelTitle(stats.level)}) · JLPT {platformState.targetJlpt}
+            <p className="text-xs font-medium text-[var(--accent)] mb-2">
+              THCS Bình Thắng · {getGreeting()}, {profile.displayName} · Cấp độ {stats.level} ({getLevelTitle(stats.level)}) · JLPT {platformState.targetJlpt}
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)] leading-tight [text-wrap:balance] mb-3">
               Hôm nay bạn muốn chinh phục kiến thức tiếng Nhật nào?

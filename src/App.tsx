@@ -3,6 +3,8 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import {
   ActivityEvent,
   AppTab,
+  ArenaSubmission,
+  CompetitionRecord,
   CustomAppearance,
   GrammarSection,
   JlptExamRecord,
@@ -12,7 +14,9 @@ import {
   MistakeEntry,
   PlatformLocalState,
   QuizResult,
+  ShopItem,
   StudyScheduleItem,
+  ThcsExerciseRecord,
   ThcsGrade,
   ThemePreset,
   UserProfile,
@@ -62,25 +66,33 @@ import {
 import { createDefaultPlatformState, loadPlatformState, savePlatformState } from './lib/learningStore';
 import { computeNextSrs, SrsRating } from './lib/srs';
 import { applyDeckGrade } from './lib/deckGrade';
+import { playSfx } from './lib/sfx';
 import { deleteWallpaperBlob, getWallpaperBlob, saveWallpaperBlob } from './lib/mediaStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { AuthModal } from './components/AuthModal';
 import { MusicPlayerWidget } from './components/MusicPlayerWidget';
+import { CommandMenu } from './components/CommandMenu';
 import { DashboardView } from './views/DashboardView';
+import { LearningMapView } from './views/LearningMapView';
 import { MiddleSchoolView } from './views/MiddleSchoolView';
 import { VocabularyView } from './views/VocabularyView';
+import { DictionaryView } from './views/DictionaryView';
 import { KanjiMasterView } from './views/KanjiMasterView';
 import { PracticeView } from './views/PracticeView';
+import { ExerciseArenaView } from './views/ExerciseArenaView';
+import { CompetitionView } from './views/CompetitionView';
 import { QuizView } from './views/QuizView';
 import { JlptExamView } from './views/JlptExamView';
 import { ListeningStudioView } from './views/ListeningStudioView';
 import { GrammarView } from './views/GrammarView';
 import { AiTutorView } from './views/AiTutorView';
+import { AnalyticsView } from './views/AnalyticsView';
 import { CultureCornerView } from './views/CultureCornerView';
 import { NotebookView } from './views/NotebookView';
 import { LeaderboardView } from './views/LeaderboardView';
+import { RewardShopView } from './views/RewardShopView';
 import { AchievementsView } from './views/AchievementsView';
 import { ProfileView } from './views/ProfileView';
 
@@ -114,6 +126,7 @@ function MainApp() {
   const [activeThcsGrade, setActiveThcsGrade] = useState<ThcsGrade>(6);
   const [grammarGradeFilter, setGrammarGradeFilter] = useState<ThcsGrade | 'all'>(6);
   const [authOpen, setAuthOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string | null>(null);
@@ -255,6 +268,21 @@ function MainApp() {
       }));
     }, 60000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // Ctrl+K / Cmd+K global search shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+      if (e.key === 'Escape') {
+        setCommandOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   // Persist to LocalStorage whenever workspace changes
@@ -559,10 +587,26 @@ function MainApp() {
     setAuthError('');
     setAuthLoading(true);
     try {
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, googleProvider);
       setAuthOpen(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Đăng nhập không thành công.';
+      const code = (err as { code?: string })?.code ?? '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      let msg = 'Đăng nhập Google không thành công. Vui lòng thử lại.';
+      if (code === 'auth/unauthorized-domain') {
+        msg = `Tên miền "${host}" chưa được cấp phép trong Firebase Authentication (Authorized domains). Quản trị viên cần thêm tên miền này trong Firebase Console.`;
+      } else if (code === 'auth/popup-blocked') {
+        msg = 'Trình duyệt đã chặn cửa sổ đăng nhập Google. Vui lòng cho phép popup hoặc mở bằng Chrome/Safari thay vì trình duyệt trong Zalo/Facebook.';
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        msg = 'Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.';
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Lỗi kết nối mạng khi đăng nhập Google. Vui lòng kiểm tra Wi-Fi/4G và thử lại.';
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'Đăng nhập Google chưa được bật trong cấu hình Firebase.';
+      } else if (err instanceof Error && err.message) {
+        msg = `${err.message}${code ? ` (${code})` : ''}`;
+      }
       setAuthError(msg);
     } finally {
       setAuthLoading(false);
@@ -862,6 +906,13 @@ function MainApp() {
       }));
     }
     const xpReward = Math.max(10, Math.round(result.score * 0.5));
+    const coinsReward = Math.max(5, Math.round(result.score * 0.2));
+    setPlatformState((prev) => ({
+      ...prev,
+      coins: prev.coins + coinsReward,
+      gems: prev.gems + (result.score >= 95 ? 1 : 0),
+    }));
+    playSfx(result.score >= 60 ? 'success' : 'click', platformState.soundMuted);
     awardXp('quiz', `${result.title} (${result.score}/100)`, xpReward, `quiz_${result.id}`);
     if (user) {
       await saveQuizResultCloud(user.uid, result).catch((e) => console.error(e));
@@ -880,9 +931,15 @@ function MainApp() {
   const handleClaimDailyReward = () => {
     const todayKey = getDateKey();
     if (platformState.dailyRewardDate === todayKey) return;
-    setPlatformState((prev) => ({ ...prev, dailyRewardDate: todayKey }));
+    setPlatformState((prev) => ({
+      ...prev,
+      dailyRewardDate: todayKey,
+      coins: prev.coins + 20,
+      gems: prev.gems + 1,
+    }));
+    playSfx('reward', platformState.soundMuted);
     awardXp('daily_goal', 'Phần thưởng điểm danh hằng ngày', 20, `daily_reward_${todayKey}`);
-    showToast('Đã nhận +20 XP điểm danh hằng ngày!', 'success');
+    showToast('Đã nhận +20 XP, +20 Xu và +1 Ngọc điểm danh!', 'success');
   };
 
   const handleRateSrs = (vocabId: string, rating: SrsRating) => {
@@ -1243,6 +1300,193 @@ function MainApp() {
     }
   };
 
+  const handleToggleMapNode = (nodeId: string, title: string) => {
+    setPlatformState((prev) => {
+      const done = prev.completedMapNodes.includes(nodeId);
+      if (done) {
+        return { ...prev, completedMapNodes: prev.completedMapNodes.filter((id) => id !== nodeId) };
+      }
+      playSfx('reward', prev.soundMuted);
+      return {
+        ...prev,
+        completedMapNodes: [...prev.completedMapNodes, nodeId],
+        coins: prev.coins + 15,
+      };
+    });
+    if (!platformState.completedMapNodes.includes(nodeId)) {
+      awardXp('practice', `Hoàn thành chặng: ${title}`, 20, `map_node_${nodeId}`);
+      showToast(`Hoàn thành "${title}" (+20 XP · +15 Xu)!`, 'success');
+    }
+  };
+
+  const handleRecordArenaSubmission = (
+    submission: ArenaSubmission,
+    rewardCoins: number,
+    rewardXp: number
+  ) => {
+    const bonusGem = submission.verdict === 'Accepted' && submission.difficulty === 'Olympiad Challenge' ? 1 : 0;
+    setPlatformState((prev) => ({
+      ...prev,
+      arenaSubmissions: [submission, ...prev.arenaSubmissions].slice(0, 200),
+      coins: prev.coins + rewardCoins,
+      gems: prev.gems + bonusGem,
+    }));
+    playSfx(
+      submission.verdict === 'Accepted' ? 'success' : submission.verdict === 'Partially Correct' ? 'click' : 'error',
+      platformState.soundMuted
+    );
+    if (rewardXp > 0) {
+      awardXp(
+        'practice',
+        `LQDOJ ${submission.problemId}: ${submission.verdict}`,
+        rewardXp,
+        `arena_${submission.id}`
+      );
+    }
+    showToast(
+      submission.verdict === 'Accepted'
+        ? `Accepted! +${rewardXp} XP · +${rewardCoins} Xu${bonusGem ? ' · +1 Ngọc' : ''}`
+        : `${submission.verdict} (${submission.score}/${submission.maxScore} điểm)`,
+      submission.verdict === 'Accepted' ? 'success' : 'info'
+    );
+  };
+
+  const handleRecordCompetition = (record: CompetitionRecord) => {
+    const bonusGem = record.score >= 80 ? 1 : 0;
+    setPlatformState((prev) => ({
+      ...prev,
+      competitionHistory: [record, ...prev.competitionHistory].slice(0, 150),
+      coins: prev.coins + record.coinsEarned,
+      gems: prev.gems + bonusGem,
+    }));
+    playSfx(record.score >= 60 ? 'reward' : 'click', platformState.soundMuted);
+    awardXp('quiz', `IOE: ${record.title} (${record.score}đ)`, record.xpEarned, `comp_${record.id}`);
+    showToast(
+      `Hoàn thành ${record.title}: ${record.score}/100 (+${record.xpEarned} XP · +${record.coinsEarned} Xu${bonusGem ? ' · +1 Ngọc' : ''})`,
+      'success'
+    );
+  };
+
+  const handleAddDictHistory = (term: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      dictHistory: [term, ...prev.dictHistory.filter((t) => t !== term)].slice(0, 20),
+    }));
+  };
+
+  const handleToggleDictFavorite = (id: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      dictFavorites: prev.dictFavorites.includes(id)
+        ? prev.dictFavorites.filter((x) => x !== id)
+        : [...prev.dictFavorites, id],
+    }));
+  };
+
+  const handleBuyShopItem = (item: ShopItem) => {
+    setPlatformState((prev) => {
+      if (prev.ownedShopItems.includes(item.id)) return prev;
+      if (prev.coins < item.costCoins || prev.gems < item.costGems) return prev;
+      playSfx('reward', prev.soundMuted);
+      return {
+        ...prev,
+        coins: prev.coins - item.costCoins,
+        gems: prev.gems - item.costGems,
+        ownedShopItems: [...prev.ownedShopItems, item.id],
+        equippedTitle: item.type === 'title' ? item.previewValue : prev.equippedTitle,
+        equippedFrame: item.type === 'frame' ? item.previewValue : prev.equippedFrame,
+        themePreset: item.type === 'theme' ? (item.previewValue as ThemePreset) : prev.themePreset,
+      };
+    });
+    showToast(`Đã đổi "${item.name}" thành công!`, 'success');
+  };
+
+  const handleEquipShopItem = (item: ShopItem) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      equippedTitle: item.type === 'title' ? item.previewValue : prev.equippedTitle,
+      equippedFrame: item.type === 'frame' ? item.previewValue : prev.equippedFrame,
+      themePreset: item.type === 'theme' ? (item.previewValue as ThemePreset) : prev.themePreset,
+    }));
+    showToast(`Đã trang bị "${item.name}".`, 'info');
+  };
+
+  const handleToggleThcsWordLearned = (wordId: string) => {
+    const wasLearned = platformState.thcsLearnedWords.includes(wordId);
+    setPlatformState((prev) => ({
+      ...prev,
+      thcsLearnedWords: wasLearned
+        ? prev.thcsLearnedWords.filter((id) => id !== wordId)
+        : [...prev.thcsLearnedWords, wordId],
+    }));
+    if (!wasLearned) {
+      awardXp('vocab_master', 'Thuộc từ vựng THCS', 5, `thcs_w_${wordId}`);
+    }
+  };
+
+  const handleToggleThcsWordBookmark = (wordId: string) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      thcsBookmarkedWords: prev.thcsBookmarkedWords.includes(wordId)
+        ? prev.thcsBookmarkedWords.filter((id) => id !== wordId)
+        : [...prev.thcsBookmarkedWords, wordId],
+    }));
+  };
+
+  const handleToggleThcsLessonComplete = (lessonId: string) => {
+    const wasDone = platformState.completedThcsLessons.includes(lessonId);
+    setPlatformState((prev) => ({
+      ...prev,
+      completedThcsLessons: wasDone
+        ? prev.completedThcsLessons.filter((id) => id !== lessonId)
+        : [...prev.completedThcsLessons, lessonId],
+      coins: wasDone ? prev.coins : prev.coins + 10,
+    }));
+    if (!wasDone) {
+      playSfx('success', platformState.soundMuted);
+      awardXp('practice', 'Hoàn thành bài học THCS', 15, `thcs_lesson_${lessonId}`);
+      showToast('Đã đánh dấu hoàn thành bài học (+15 XP · +10 Xu)!', 'success');
+    }
+  };
+
+  const handleSaveThcsExercise = (record: ThcsExerciseRecord) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      thcsExerciseHistory: [record, ...prev.thcsExerciseHistory].slice(0, 100),
+      coins: prev.coins + Math.max(5, Math.round(record.score * 0.15)),
+    }));
+    playSfx(record.score >= 60 ? 'success' : 'click', platformState.soundMuted);
+    awardXp(
+      'practice',
+      `Bài tập Lớp ${record.grade} (${record.direction === 'jp-to-vi' ? 'Nhật→Việt' : 'Việt→Nhật'}: ${record.score}đ)`,
+      Math.max(10, Math.round(record.score * 0.3)),
+      `thcs_ex_${record.id}`
+    );
+  };
+
+  const handleToggleKanaMastered = (char: string) => {
+    const wasDone = platformState.kanaMastered.includes(char);
+    setPlatformState((prev) => ({
+      ...prev,
+      kanaMastered: wasDone
+        ? prev.kanaMastered.filter((c) => c !== char)
+        : [...prev.kanaMastered, char],
+    }));
+    if (!wasDone) {
+      awardXp('practice', `Thuộc chữ cái ${char}`, 3, `kana_${char}`);
+    }
+  };
+
+  const handleAddThcsStudySeconds = useCallback((grade: ThcsGrade, seconds: number) => {
+    setPlatformState((prev) => ({
+      ...prev,
+      thcsStudySecondsByGrade: {
+        ...prev.thcsStudySecondsByGrade,
+        [grade]: (prev.thcsStudySecondsByGrade?.[grade] ?? 0) + seconds,
+      },
+    }));
+  }, []);
+
   const legacyPrivateCount = legacyCatalog?.decks.length ?? 0;
 
   return (
@@ -1257,7 +1501,12 @@ function MainApp() {
       appearance={platformState.appearance}
       customWallpaperUrl={customWallpaperUrl}
       musicPlaying={musicPlaying}
+      soundMuted={platformState.soundMuted}
+      equippedFrame={platformState.equippedFrame}
+      equippedTitle={platformState.equippedTitle}
       onToggleMusicPanel={() => setMusicOpen((prev) => !prev)}
+      onToggleSoundMuted={() => setPlatformState((prev) => ({ ...prev, soundMuted: !prev.soundMuted }))}
+      onOpenCommandMenu={() => setCommandOpen(true)}
       onToggleTheme={handleToggleTheme}
       onSelectThemePreset={handleSelectThemePreset}
       onOpenImport={handleOpenImport}
@@ -1285,11 +1534,24 @@ function MainApp() {
         />
       )}
 
+      {activeTab === 'learning_map' && (
+        <LearningMapView
+          vocab={vocab}
+          quizzes={quizzes}
+          activities={activities}
+          stats={stats}
+          platformState={platformState}
+          onToggleNodeComplete={handleToggleMapNode}
+          onNavigate={setActiveTab}
+        />
+      )}
+
       {activeTab === 'middle_school' && (
         <MiddleSchoolView
           decks={decks}
           vocab={vocab}
           grammar={grammar}
+          platformState={platformState}
           isAdmin={isAdmin}
           selectedGrade={activeThcsGrade}
           onSelectGrade={(grade) => {
@@ -1301,6 +1563,13 @@ function MainApp() {
           onChangeDeckGrade={handleChangeDeckGrade}
           onToggleMastered={handleToggleMastered}
           onToggleFavorite={handleToggleFavorite}
+          onToggleThcsWordLearned={handleToggleThcsWordLearned}
+          onToggleThcsWordBookmark={handleToggleThcsWordBookmark}
+          onToggleThcsLessonComplete={handleToggleThcsLessonComplete}
+          onSaveThcsExercise={handleSaveThcsExercise}
+          onToggleKanaMastered={handleToggleKanaMastered}
+          onToggleKanjiMastered={handleToggleKanjiMastered}
+          onAddThcsStudySeconds={handleAddThcsStudySeconds}
         />
       )}
 
@@ -1318,6 +1587,53 @@ function MainApp() {
           onMarkReviewed={handleMarkReviewed}
           onAddOrEditVocab={handleAddOrEditVocab}
           onDeleteVocab={handleDeleteVocab}
+        />
+      )}
+
+      {activeTab === 'dictionary' && (
+        <DictionaryView
+          vocab={vocab}
+          history={platformState.dictHistory}
+          favorites={platformState.dictFavorites}
+          onAddHistory={handleAddDictHistory}
+          onToggleFavorite={handleToggleDictFavorite}
+        />
+      )}
+
+      {activeTab === 'arena' && (
+        <ExerciseArenaView
+          vocab={vocab}
+          submissions={platformState.arenaSubmissions}
+          onRecordSubmission={handleRecordArenaSubmission}
+        />
+      )}
+
+      {activeTab === 'competitions' && (
+        <CompetitionView
+          vocab={vocab}
+          streakDays={stats.streakDays}
+          platformState={platformState}
+          onRecordCompetition={handleRecordCompetition}
+        />
+      )}
+
+      {activeTab === 'analytics' && (
+        <AnalyticsView
+          vocab={vocab}
+          quizzes={quizzes}
+          activities={activities}
+          stats={stats}
+          platformState={platformState}
+          onNavigate={setActiveTab}
+        />
+      )}
+
+      {activeTab === 'shop' && (
+        <RewardShopView
+          platformState={platformState}
+          onBuyItem={handleBuyShopItem}
+          onEquipItem={handleEquipShopItem}
+          onApplyTheme={handleSelectThemePreset}
         />
       )}
 
@@ -1458,6 +1774,13 @@ function MainApp() {
           onResetLocal={handleResetLocal}
         />
       )}
+
+      <CommandMenu
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onNavigate={setActiveTab}
+        vocab={vocab}
+      />
 
       <MusicPlayerWidget
         open={musicOpen}

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   Award,
+  BarChart3,
+  BookMarked,
   BookOpen,
   Bot,
   Cloud,
@@ -11,6 +13,7 @@ import {
   Languages,
   LayoutDashboard,
   Library,
+  Map,
   Menu,
   Moon,
   Music,
@@ -18,10 +21,15 @@ import {
   PenLine,
   RefreshCw,
   School,
+  Search,
   ShieldCheck,
+  ShoppingBag,
   Sun,
+  Swords,
   Trophy,
   UserCircle,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
@@ -40,7 +48,12 @@ interface LayoutShellProps {
   appearance?: CustomAppearance;
   customWallpaperUrl?: string | null;
   musicPlaying?: boolean;
+  soundMuted?: boolean;
+  equippedFrame?: string | null;
+  equippedTitle?: string | null;
   onToggleMusicPanel?: () => void;
+  onToggleSoundMuted?: () => void;
+  onOpenCommandMenu?: () => void;
   onToggleTheme: () => void;
   onSelectThemePreset: (preset: ThemePreset) => void;
   onOpenImport: () => void;
@@ -65,16 +78,20 @@ const NAV_GROUPS: Array<{
     title: 'Học tập',
     items: [
       { id: 'dashboard', label: 'Tổng quan', jpLabel: 'ホーム', icon: LayoutDashboard },
-      { id: 'middle_school', label: 'Tiếng Nhật THCS', jpLabel: '中学校', icon: School },
+      { id: 'learning_map', label: 'Bản đồ học tập', jpLabel: '地図', icon: Map },
+      { id: 'middle_school', label: 'Chương trình Lớp 6–9', jpLabel: '中学校', icon: School },
       { id: 'vocabulary', label: 'Từ vựng & SRS', jpLabel: '単語', icon: BookOpen },
+      { id: 'dictionary', label: 'Từ điển Pro', jpLabel: '辞書', icon: BookMarked },
       { id: 'kanji', label: 'Kanji Master', jpLabel: '漢字', icon: Languages },
       { id: 'grammar', label: 'Ngữ pháp', jpLabel: '文法', icon: Library },
       { id: 'listening', label: 'Nghe & Nói', jpLabel: '聴解', icon: Headphones },
     ],
   },
   {
-    title: 'Luyện thi & AI',
+    title: 'Đấu trường & AI',
     items: [
+      { id: 'arena', label: 'Đấu trường LQDOJ', jpLabel: '競技', icon: Swords },
+      { id: 'competitions', label: 'Cuộc thi & Sự kiện', jpLabel: '大会', icon: Trophy },
       { id: 'practice', label: 'Luyện tập', jpLabel: '練習', icon: PenLine },
       { id: 'quiz', label: 'Kiểm tra', jpLabel: 'テスト', icon: GraduationCap },
       { id: 'jlpt', label: 'Thi thử JLPT', jpLabel: '模試', icon: Award },
@@ -82,11 +99,13 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    title: 'Khám phá & Cá nhân',
+    title: 'Phân tích & Cá nhân',
     items: [
+      { id: 'analytics', label: 'Phân tích', jpLabel: '分析', icon: BarChart3 },
+      { id: 'leaderboard', label: 'Bảng xếp hạng', jpLabel: '順位表', icon: Trophy },
+      { id: 'shop', label: 'Cửa hàng thưởng', jpLabel: '商店', icon: ShoppingBag },
       { id: 'culture', label: 'Văn hóa Nhật', jpLabel: '文化', icon: Compass },
       { id: 'notebook', label: 'Sổ tay & Lịch', jpLabel: 'ノート', icon: NotebookPen },
-      { id: 'leaderboard', label: 'Bảng xếp hạng', jpLabel: '順位表', icon: Trophy },
       { id: 'achievements', label: 'Thành tích', jpLabel: '達成', icon: Award },
       { id: 'profile', label: 'Cá nhân', jpLabel: '設定', icon: UserCircle },
     ],
@@ -113,7 +132,12 @@ export function LayoutShell({
   appearance,
   customWallpaperUrl,
   musicPlaying = false,
+  soundMuted = false,
+  equippedFrame = null,
+  equippedTitle = null,
   onToggleMusicPanel,
+  onToggleSoundMuted,
+  onOpenCommandMenu,
   onToggleTheme,
   onSelectThemePreset,
   onOpenImport,
@@ -155,10 +179,10 @@ export function LayoutShell({
           </div>
           <div className="min-w-0">
             <div className="font-display font-bold text-sm text-[var(--text-primary)] leading-tight truncate">
-              Nihongo Master
+              THCS Bình Thắng
             </div>
-            <div className="font-jp text-[11px] theme-accent-text leading-tight mt-0.5">
-              日本語学習プラットフォーム
+            <div className="font-jp text-[11px] theme-accent-text leading-tight mt-0.5 truncate">
+              日本語学習 · Tiếng Nhật
             </div>
           </div>
         </button>
@@ -264,17 +288,21 @@ export function LayoutShell({
             src={effectiveAvatar}
             alt={profile.displayName}
             referrerPolicy="no-referrer"
-            className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border-subtle)]"
+            className={`w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border-subtle)] ${
+              equippedFrame ?? ''
+            }`}
           />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
               {user?.displayName || profile.displayName}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1">
-              {isAdmin && <ShieldCheck className="w-3 h-3 theme-accent-text shrink-0" />}
+              {isAdmin && <ShieldCheck className="w-3 h-3 text-[var(--accent)] shrink-0" />}
               <span className="truncate">
                 {syncing
                   ? 'Đang đồng bộ...'
+                  : equippedTitle
+                  ? equippedTitle
                   : isAdmin
                   ? 'Quản trị viên (Admin)'
                   : user
@@ -363,6 +391,29 @@ export function LayoutShell({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {onOpenCommandMenu && (
+              <button
+                type="button"
+                onClick={onOpenCommandMenu}
+                title="Tìm nhanh (Ctrl+K)"
+                aria-label="Tìm nhanh"
+                className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border theme-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-muted)] text-xs font-medium transition-colors cursor-pointer shrink-0"
+              >
+                <Search className="w-4 h-4 shrink-0" />
+                <span className="hidden xl:inline">Tìm nhanh</span>
+              </button>
+            )}
+            {onToggleSoundMuted && (
+              <button
+                type="button"
+                onClick={onToggleSoundMuted}
+                title={soundMuted ? 'Bật hiệu ứng âm thanh' : 'Tắt hiệu ứng âm thanh'}
+                aria-label={soundMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+                className="p-2 rounded-xl border theme-surface text-[var(--text-primary)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer shrink-0"
+              >
+                {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            )}
             {onToggleMusicPanel && (
               <button
                 type="button"
@@ -371,7 +422,7 @@ export function LayoutShell({
                 aria-label="Mở trình phát nhạc nền"
                 className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
                   musicPlaying
-                    ? 'border-[var(--accent)] theme-accent-soft theme-accent-text'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'theme-surface text-[var(--text-primary)] hover:bg-[var(--surface-muted)]'
                 }`}
               >
@@ -423,6 +474,16 @@ export function LayoutShell({
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1360px] w-full mx-auto">
           {children}
         </main>
+        <footer className="px-4 sm:px-6 lg:px-8 py-4 border-t border-[var(--border-subtle)] text-center sm:text-left text-xs text-[var(--text-secondary)]">
+          <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-[var(--text-primary)]">
+              © THCS Bình Thắng · Nền tảng học tiếng Nhật
+            </span>
+            <span className="font-jp">
+              中学校日本語学習 · Lớp 6–9
+            </span>
+          </div>
+        </footer>
       </div>
     </div>
   );
