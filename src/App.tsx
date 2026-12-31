@@ -96,6 +96,7 @@ import {
 import { computeNextSrs, SrsRating } from './lib/srs';
 import { applyDeckGrade } from './lib/deckGrade';
 import { playSfx } from './lib/sfx';
+import { JAPANESE_TTS_ERROR_EVENT, JAPANESE_TTS_FALLBACK_EVENT } from './lib/tts';
 import { deleteWallpaperBlob, getWallpaperBlob, saveWallpaperBlob } from './lib/mediaStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
@@ -354,6 +355,22 @@ function MainApp() {
       setToast((curr) => (curr?.text === text ? null : curr));
     }, 3400);
   }, []);
+
+  useEffect(() => {
+    const onTtsError = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      showToast(detail?.message ?? 'Không thể phát âm tiếng Nhật.', 'error');
+    };
+    const onTtsFallback = () => {
+      showToast('Đang dùng giọng Nhật online của Google; câu đọc cần được gửi tới dịch vụ này.', 'info');
+    };
+    window.addEventListener(JAPANESE_TTS_ERROR_EVENT, onTtsError);
+    window.addEventListener(JAPANESE_TTS_FALLBACK_EVENT, onTtsFallback);
+    return () => {
+      window.removeEventListener(JAPANESE_TTS_ERROR_EVENT, onTtsError);
+      window.removeEventListener(JAPANESE_TTS_FALLBACK_EVENT, onTtsFallback);
+    };
+  }, [showToast]);
 
   // Load shared public Excel catalog (works for BOTH signed-in users & guests)
   const refreshPublicCatalog = useCallback(

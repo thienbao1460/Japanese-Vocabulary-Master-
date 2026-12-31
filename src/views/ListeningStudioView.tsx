@@ -70,7 +70,7 @@ export function ListeningStudioView({ onAwardXp }: ListeningStudioViewProps) {
               Nghe & Luyện nói Shadowing
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-2xl">
-              Âm thanh được tạo trực tiếp bằng công nghệ tổng hợp giọng nói của trình duyệt (Web Speech TTS), <strong>không phải bản ghi âm người bản xứ</strong>. Bạn có thể điều chỉnh tốc độ, lặp lại câu và xem gợi ý trọng âm để luyện Shadowing.
+              Âm thanh được tạo bằng giọng Nhật của thiết bị; nếu thiết bị không có, ứng dụng dùng giọng online của Google và gửi câu cần đọc tới dịch vụ này. Đây là giọng tổng hợp, <strong>không phải bản ghi âm người bản xứ</strong>. Bạn có thể điều chỉnh tốc độ, lặp lại câu và xem gợi ý trọng âm để luyện Shadowing.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs">
