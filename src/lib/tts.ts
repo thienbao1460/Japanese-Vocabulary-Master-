@@ -59,6 +59,10 @@ function splitForOnlineTts(text: string): string[] {
 function playOnlineFallback(text: string, rate: number): void {
   const chunks = splitForOnlineTts(text);
   if (!chunks.length) return;
+  const ttsHosts = [
+    'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ja&q=',
+    'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ja&q=',
+  ];
 
   if (!fallbackNoticeShown) {
     fallbackNoticeShown = true;
@@ -69,13 +73,18 @@ function playOnlineFallback(text: string, rate: number): void {
   audio.playbackRate = Math.max(0.5, Math.min(1.5, rate));
   activeAudio = audio;
   let chunkIndex = 0;
+  let hostIndex = 0;
+  let attemptId = 0;
   const reportFailure = () => {
     if (activeAudio !== audio) return;
     activeAudio = null;
     audio.onended = null;
     audio.onerror = null;
-    notifyTtsError('Không tải được giọng Nhật online. Hãy kiểm tra kết nối Internet rồi thử lại.');
+    notifyTtsError(
+      'Không tải được giọng Nhật online. Hãy kiểm tra mạng hoặc cài giọng Japanese trong Settings > Time & language > Language & region > Japanese > Language options > Speech.'
+    );
   };
+
   const playChunk = () => {
     if (activeAudio !== audio) return;
     if (chunkIndex >= chunks.length) {
@@ -85,21 +94,31 @@ function playOnlineFallback(text: string, rate: number): void {
       return;
     }
 
-    const query = new URLSearchParams({
-      ie: 'UTF-8',
-      client: 'tw-ob',
-      tl: 'ja',
-      q: chunks[chunkIndex],
-    });
-    audio.src = `https://translate.google.com/translate_tts?${query.toString()}`;
-    void audio.play().catch(reportFailure);
+    hostIndex = 0;
+    playCurrentHost();
+  };
+
+  const playCurrentHost = () => {
+    if (activeAudio !== audio) return;
+    const currentAttempt = ++attemptId;
+    const retryOrFail = () => {
+      if (activeAudio !== audio || attemptId !== currentAttempt) return;
+      if (hostIndex + 1 < ttsHosts.length) {
+        hostIndex++;
+        playCurrentHost();
+      } else {
+        reportFailure();
+      }
+    };
+    audio.onerror = retryOrFail;
+    audio.src = `${ttsHosts[hostIndex]}${encodeURIComponent(chunks[chunkIndex])}`;
+    void audio.play().catch(retryOrFail);
   };
 
   audio.onended = () => {
     chunkIndex++;
     playChunk();
   };
-  audio.onerror = reportFailure;
   playChunk();
 }
 
