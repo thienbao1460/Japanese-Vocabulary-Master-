@@ -362,7 +362,7 @@ function MainApp() {
       showToast(detail?.message ?? 'Không thể phát âm tiếng Nhật.', 'error');
     };
     const onTtsFallback = () => {
-      showToast('Đang dùng giọng Nhật online của Google; câu đọc cần được gửi tới dịch vụ này.', 'info');
+      showToast('Đang dùng giọng Nhật online. Hướng dẫn cài giọng Windows có trong mục Nghe & Luyện nói.', 'info');
     };
     window.addEventListener(JAPANESE_TTS_ERROR_EVENT, onTtsError);
     window.addEventListener(JAPANESE_TTS_FALLBACK_EVENT, onTtsFallback);

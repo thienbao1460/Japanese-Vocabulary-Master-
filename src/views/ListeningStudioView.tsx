@@ -72,6 +72,12 @@ export function ListeningStudioView({ onAwardXp }: ListeningStudioViewProps) {
             <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-2xl">
               Âm thanh được tạo bằng giọng Nhật của thiết bị; nếu thiết bị không có, ứng dụng dùng giọng online của Google và gửi câu cần đọc tới dịch vụ này. Đây là giọng tổng hợp, <strong>không phải bản ghi âm người bản xứ</strong>. Bạn có thể điều chỉnh tốc độ, lặp lại câu và xem gợi ý trọng âm để luyện Shadowing.
             </p>
+            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+              <p className="font-semibold text-[var(--text-primary)]">Máy tính Windows chưa có giọng đọc tiếng Nhật?</p>
+              <p className="mt-1">
+                Mở <strong>Settings → Time &amp; language → Language &amp; region → Japanese → Language options → Speech</strong>, cài giọng Japanese (Text-to-speech), rồi tải lại trang.
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-3 text-xs">
             <label className="flex items-center gap-2 text-[var(--text-secondary)]">
